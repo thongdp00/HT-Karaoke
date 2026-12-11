@@ -1,0 +1,980 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowUpToLine,
+  FastForward,
+  Flame,
+  Heart,
+  Laugh,
+  ListMusic,
+  Megaphone,
+  Mic,
+  MicOff,
+  Music2,
+  Pause,
+  Play,
+  Plus,
+  Radio,
+  Rewind,
+  RotateCcw,
+  Search,
+  SkipForward,
+  Sliders,
+  Sparkles,
+  Star,
+  Trash2,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { useRoomSocket } from '../hooks/useRoomSocket';
+import type { CheerEvent, YouTubeSong } from '../types/karaoke';
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: {
+      isFinal: boolean;
+      [altIndex: number]: { transcript: string };
+    };
+  };
+}
+
+interface SpeechRecognitionInstance {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  continuous: boolean;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+interface MobileRemoteViewProps {
+  roomCode: string;
+  onChangeRoomCode: (newCode: string) => void;
+}
+
+const CATEGORIES = [
+  { id: 'trending', label: 'Thịnh hành' },
+  { id: 'bolero', label: 'Bolero' },
+  { id: 'duet', label: 'Song ca' },
+  { id: 'remix', label: 'Remix' },
+  { id: 'international', label: 'Nhạc Ngoại' },
+] as const;
+
+const LOGO_URL = '/assets/aistudio/HT_Karaoke_fa08a42c.webp';
+
+function formatSeconds(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export function MobileRemoteView({
+  roomCode,
+  onChangeRoomCode,
+}: MobileRemoteViewProps) {
+  const [tab, setTab] = useState<'search' | 'queue' | 'controls'>('search');
+  const [singerName, setSingerName] = useState<string>(() => {
+    try {
+      return localStorage.getItem('htkaraoke_singer_name') || 'Khách';
+    } catch {
+      return 'Khách';
+    }
+  });
+  const [roomInput, setRoomInput] = useState(roomCode);
+  const [showRoomJoin, setShowRoomJoin] = useState(false);
+
+  // Search & Voice Search state
+  const [query, setQuery] = useState('');
+  const [karaokeOnly, setKaraokeOnly] = useState(true);
+  const [selectedCategory, setSelectedCategory] = useState<string>('trending');
+  const [results, setResults] = useState<YouTubeSong[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [voiceTranscript, setVoiceTranscript] = useState('');
+  const [toast, setToast] = useState<string | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const latestTranscriptRef = useRef('');
+  const pauseTimerRef = useRef<number | null>(null);
+  const deadlineTimerRef = useRef<number | null>(null);
+  const committedRef = useRef(false);
+
+  // Seek scrub state
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [scrubTime, setScrubTime] = useState(0);
+  const seekPreviewTimerRef = useRef<number | null>(null);
+  const [seekPreviewTime, setSeekPreviewTime] = useState<number | null>(null);
+
+  const { roomState, connected, sendMessage } = useRoomSocket({
+    roomCode,
+    role: 'remote',
+    deviceName: singerName,
+  });
+
+  useEffect(() => {
+    setRoomInput(roomCode);
+  }, [roomCode]);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Load initial YouTube catalog
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      setLoading(true);
+      try {
+        const res = await fetch(`/api/youtube/catalog?category=${encodeURIComponent(selectedCategory)}`);
+        if (res.ok) {
+          const data = (await res.json()) as { items: YouTubeSong[] };
+          if (active) setResults(data.items || []);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      active = false;
+    };
+  }, [selectedCategory]);
+
+  const performSearch = useCallback(
+    async (rawQuery: string) => {
+      const q = rawQuery.trim();
+      if (!q) return;
+      setLoading(true);
+      try {
+        const res = await fetch(
+          `/api/youtube/search?q=${encodeURIComponent(q)}&karaokeOnly=${karaokeOnly ? 'true' : 'false'}`,
+          { signal: AbortSignal.timeout(6500) }
+        );
+        if (res.ok) {
+          const data = (await res.json()) as { items: YouTubeSong[] };
+          setResults(data.items || []);
+        }
+      } catch {
+        showToast('Tìm kiếm chậm, vui lòng thử lại.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [karaokeOnly, showToast]
+  );
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performSearch(query);
+  };
+
+  const clearVoiceTimers = useCallback(() => {
+    if (pauseTimerRef.current !== null) {
+      window.clearTimeout(pauseTimerRef.current);
+      pauseTimerRef.current = null;
+    }
+    if (deadlineTimerRef.current !== null) {
+      window.clearTimeout(deadlineTimerRef.current);
+      deadlineTimerRef.current = null;
+    }
+  }, []);
+
+  const stopVoiceSearch = useCallback(() => {
+    clearVoiceTimers();
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+    }
+    setIsListening(false);
+  }, [clearVoiceTimers]);
+
+  const commitVoiceAndSearch = useCallback(
+    (spokenText: string) => {
+      if (committedRef.current) return;
+      const cleaned = spokenText.trim();
+      if (!cleaned) return;
+      committedRef.current = true;
+      setQuery(cleaned);
+      setVoiceTranscript(cleaned);
+      stopVoiceSearch();
+      setTab('search');
+      performSearch(cleaned);
+    },
+    [performSearch, stopVoiceSearch]
+  );
+
+  const toggleVoiceSearch = () => {
+    if (isListening) {
+      if (latestTranscriptRef.current.trim()) {
+        commitVoiceAndSearch(latestTranscriptRef.current);
+      } else {
+        stopVoiceSearch();
+      }
+      return;
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionInstance;
+      webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+
+    if (!SpeechRec) {
+      showToast('Trình duyệt chưa hỗ trợ tìm kiếm bằng giọng nói.');
+      return;
+    }
+
+    try {
+      clearVoiceTimers();
+      committedRef.current = false;
+      latestTranscriptRef.current = '';
+
+      const recognition = new SpeechRec();
+      recognition.lang = 'vi-VN';
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+      recognition.continuous = false;
+
+      // Hard 2.8s deadline after voice starts so search results appear within 4s
+      deadlineTimerRef.current = window.setTimeout(() => {
+        if (latestTranscriptRef.current.trim()) {
+          commitVoiceAndSearch(latestTranscriptRef.current);
+        } else {
+          stopVoiceSearch();
+          showToast('Chưa nhận được giọng nói, hãy thử lại.');
+        }
+      }, 2800);
+
+      recognition.onresult = (event) => {
+        let interim = '';
+        let finalText = '';
+        for (let i = 0; i < event.results.length; i++) {
+          const text = event.results[i][0]?.transcript || '';
+          if (event.results[i].isFinal) {
+            finalText += text;
+          } else {
+            interim += text;
+          }
+        }
+
+        const spoken = (finalText || interim).trim();
+        if (spoken) {
+          latestTranscriptRef.current = spoken;
+          setVoiceTranscript(spoken);
+          setQuery(spoken);
+
+          // Auto-commit 900ms after user pauses speaking
+          if (pauseTimerRef.current !== null) {
+            window.clearTimeout(pauseTimerRef.current);
+          }
+          pauseTimerRef.current = window.setTimeout(() => {
+            commitVoiceAndSearch(spoken);
+          }, 900);
+        }
+
+        if (finalText.trim()) {
+          commitVoiceAndSearch(finalText.trim());
+        }
+      };
+
+      recognition.onerror = (ev) => {
+        if (latestTranscriptRef.current.trim()) {
+          commitVoiceAndSearch(latestTranscriptRef.current);
+          return;
+        }
+        stopVoiceSearch();
+        if (ev.error === 'not-allowed') {
+          showToast('Vui lòng cấp quyền Micro để tìm bài bằng giọng nói.');
+        } else if (ev.error === 'no-speech') {
+          showToast('Không nghe thấy giọng nói, hãy thử lại.');
+        } else {
+          showToast('Không nhận diện được giọng nói lúc này.');
+        }
+      };
+
+      recognition.onend = () => {
+        if (latestTranscriptRef.current.trim() && !committedRef.current) {
+          commitVoiceAndSearch(latestTranscriptRef.current);
+          return;
+        }
+        clearVoiceTimers();
+        setIsListening(false);
+        recognitionRef.current = null;
+      };
+
+      recognitionRef.current = recognition;
+      setVoiceTranscript('');
+      setIsListening(true);
+      recognition.start();
+    } catch {
+      stopVoiceSearch();
+      showToast('Không thể khởi động nhận diện giọng nói.');
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopVoiceSearch();
+    };
+  }, [stopVoiceSearch]);
+
+  const handleSaveSingerName = (val: string) => {
+    setSingerName(val);
+    try {
+      localStorage.setItem('htkaraoke_singer_name', val);
+    } catch {
+      // ignore
+    }
+  };
+
+  const currentSong = roomState?.currentSong || null;
+  const queue = roomState?.queue || [];
+  const playbackState = roomState?.playbackState || 'idle';
+  const volume = roomState?.volume ?? 85;
+  const isMuted = roomState?.isMuted ?? false;
+  const currentTime = roomState?.currentTime ?? 0;
+  const duration = roomState?.duration ?? 0;
+
+  const displayedTime = isScrubbing
+    ? scrubTime
+    : seekPreviewTime !== null
+      ? seekPreviewTime
+      : currentTime;
+
+  const commitSeek = useCallback(
+    (targetSec: number) => {
+      if (!currentSong) return;
+      const maxTime = duration > 0 ? Math.max(0, duration - 1) : Math.max(0, targetSec);
+      const clamped = Math.max(0, Math.min(maxTime, Math.round(targetSec)));
+      setSeekPreviewTime(clamped);
+      if (seekPreviewTimerRef.current !== null) {
+        window.clearTimeout(seekPreviewTimerRef.current);
+      }
+      seekPreviewTimerRef.current = window.setTimeout(() => {
+        setSeekPreviewTime(null);
+      }, 1300);
+      sendMessage({ type: 'player:command', command: 'seek', value: clamped });
+    },
+    [currentSong, duration, sendMessage]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (seekPreviewTimerRef.current !== null) {
+        window.clearTimeout(seekPreviewTimerRef.current);
+      }
+    };
+  }, []);
+
+  return (
+    <div className="min-h-screen w-full bg-[#090A0F] text-[#F4F3EF] flex flex-col">
+      {/* Compact Sticky Mobile Top Bar (52px) */}
+      <header className="sticky top-0 z-30 h-14 px-4 bg-[#0D0F17]/95 backdrop-blur-md border-b border-white/[0.08] flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img
+            src={LOGO_URL}
+            alt="HT Karaoke"
+            className="w-8 h-8 rounded-lg object-cover border border-white/15 shrink-0"
+          />
+          <span className="font-display text-base font-bold text-white whitespace-nowrap shrink-0">
+            HT Karaoke
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowRoomJoin((v) => !v)}
+            className="text-xs text-slate-300 hover:text-amber-400 font-mono-num whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            · {roomCode} · {connected ? (roomState?.tvConnected ? 'Đã nối TV' : 'Chờ TV') : 'Đang nối'}
+          </button>
+        </div>
+      </header>
+
+      {/* Expandable Room Switch & Singer Name Bar */}
+      {showRoomJoin && (
+        <div className="bg-[#131620] border-b border-white/10 px-4 py-3">
+          <div className="max-w-5xl mx-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const cleaned = roomInput.trim().toUpperCase();
+                if (cleaned) {
+                  onChangeRoomCode(cleaned);
+                  setShowRoomJoin(false);
+                }
+              }}
+              className="flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={roomInput}
+                onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
+                maxLength={6}
+                placeholder="Mã phòng TV"
+                className="flex-1 h-11 px-3 rounded-xl bg-[#090A0F] border border-white/15 font-mono-num text-sm text-white uppercase"
+              />
+              <button
+                type="submit"
+                className="h-11 px-4 rounded-xl bg-amber-500 text-slate-950 font-semibold text-xs cursor-pointer whitespace-nowrap"
+              >
+                Vào phòng
+              </button>
+            </form>
+
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-slate-400 shrink-0">Tên người hát:</span>
+              <input
+                type="text"
+                value={singerName}
+                onChange={(e) => handleSaveSingerName(e.target.value)}
+                placeholder="Nhập tên của bạn"
+                className="flex-1 h-11 px-3 rounded-xl bg-[#090A0F] border border-white/15 text-sm text-white"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Scrollable Content */}
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 py-4 pb-44 space-y-5">
+
+        {/* TAB 1: SEARCH & PICK SONGS */}
+        {tab === 'search' && (
+          <div className="space-y-4">
+            <form onSubmit={handleSearch} className="flex gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Tìm tên bài hát, ca sĩ hoặc dán link YouTube..."
+                  className="w-full h-12 pl-10 pr-3 rounded-xl bg-[#131620] border border-white/12 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={toggleVoiceSearch}
+                aria-label="Tìm bài hát bằng giọng nói"
+                title="Tìm bằng giọng nói"
+                className={`min-w-[48px] h-12 px-3 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  isListening
+                    ? 'bg-rose-600 border-rose-500 text-white animate-pulse'
+                    : 'bg-[#131620] border-white/12 text-amber-400 hover:bg-white/5'
+                }`}
+              >
+                {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+              </button>
+              <button
+                type="submit"
+                className="h-12 px-5 rounded-xl bg-amber-500 text-slate-950 font-semibold text-sm hover:bg-amber-400 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Tìm
+              </button>
+            </form>
+
+            {isListening && (
+              <div className="bg-[#131620] border border-rose-500/35 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Mic className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span className="text-xs text-slate-200 truncate">
+                    {voiceTranscript ? `Đang nghe: "${voiceTranscript}"` : 'Đang nghe... hãy nói tên bài hát hoặc ca sĩ'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={stopVoiceSearch}
+                  className="text-xs text-slate-400 hover:text-white shrink-0 cursor-pointer"
+                >
+                  Dừng
+                </button>
+              </div>
+            )}
+
+            {/* Category & Filter Chips */}
+            <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1">
+              <div className="flex items-center gap-1.5">
+                {CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat.id)}
+                    className={`min-h-[40px] px-3.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      selectedCategory === cat.id
+                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        : 'bg-[#131620] border border-white/10 text-slate-300'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setKaraokeOnly((v) => !v)}
+                className={`min-h-[40px] px-3 rounded-xl border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                  karaokeOnly
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                    : 'border-white/10 bg-[#131620] text-slate-400'
+                }`}
+              >
+                {karaokeOnly ? 'Lọc Karaoke' : 'Tất cả YT'}
+              </button>
+            </div>
+
+            {/* Song Results */}
+            {loading ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="h-24 rounded-2xl bg-[#131620] animate-pulse" />
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {results.map((song) => (
+                  <div
+                    key={song.videoId}
+                    className="bg-[#131620] border border-white/[0.08] rounded-2xl p-3 flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex gap-3 items-start">
+                      <div className="relative w-24 h-16 rounded-xl overflow-hidden bg-slate-900 shrink-0">
+                        <img
+                          src={song.thumbnail}
+                          alt={song.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/85 text-[10px] font-mono-num text-white">
+                          {song.duration}
+                        </span>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-sm font-medium text-white line-clamp-2 leading-snug">
+                          {song.title}
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-1 truncate">{song.channel}</p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sendMessage({
+                            type: 'queue:add',
+                            song,
+                            requestedBy: singerName,
+                          });
+                          showToast('Đã thêm vào hàng chờ');
+                        }}
+                        className="min-h-[44px] rounded-xl bg-amber-500 text-slate-950 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Chọn bài</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sendMessage({
+                            type: 'queue:add',
+                            song,
+                            requestedBy: singerName,
+                            priority: true,
+                          });
+                          showToast('Đã ưu tiên lên đầu hàng chờ');
+                        }}
+                        className="min-h-[44px] rounded-xl border border-white/12 bg-white/5 text-white font-medium text-xs flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <ArrowUpToLine className="w-3.5 h-3.5" />
+                        <span>Ưu tiên</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sendMessage({
+                            type: 'queue:play_now',
+                            song,
+                            requestedBy: singerName,
+                          });
+                          showToast('Đang phát ngay trên TV');
+                        }}
+                        className="min-h-[44px] rounded-xl border border-amber-500/35 bg-amber-500/10 text-amber-300 font-medium text-xs flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>Hát ngay</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 2: QUEUE MANAGEMENT */}
+        {tab === 'queue' && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display text-xl font-bold text-white">Danh sách chờ ({queue.length})</h2>
+                <p className="text-xs text-slate-400">Ưu tiên hoặc xóa bài hát đang xếp hàng</p>
+              </div>
+              {queue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => sendMessage({ type: 'queue:clear' })}
+                  className="min-h-[40px] px-3 rounded-xl border border-white/12 bg-white/5 text-xs text-slate-300 cursor-pointer"
+                >
+                  Xóa tất cả
+                </button>
+              )}
+            </div>
+
+            {queue.length === 0 ? (
+              <div className="py-16 text-center bg-[#131620] border border-white/[0.08] rounded-2xl space-y-3">
+                <ListMusic className="w-10 h-10 text-slate-500 mx-auto" />
+                <p className="text-sm text-slate-400">Chưa có bài hát nào trong hàng chờ.</p>
+                <button
+                  type="button"
+                  onClick={() => setTab('search')}
+                  className="min-h-[44px] px-5 rounded-xl bg-amber-500 text-slate-950 font-semibold text-sm cursor-pointer"
+                >
+                  Tìm bài hát ngay
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {queue.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="bg-[#131620] border border-white/[0.08] rounded-2xl p-3 flex items-center gap-3"
+                  >
+                    <span className="font-mono-num text-sm font-semibold text-amber-400 w-6 text-center shrink-0">
+                      {idx + 1}
+                    </span>
+                    <img
+                      src={item.thumbnail}
+                      alt={item.title}
+                      referrerPolicy="no-referrer"
+                      className="w-16 h-11 rounded-lg object-cover bg-slate-900 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium text-white truncate">{item.title}</div>
+                      <div className="text-xs text-slate-400 mt-0.5">
+                        {item.requestedBy} · {item.duration}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => sendMessage({ type: 'queue:promote', itemId: item.id })}
+                          className="min-w-[44px] min-h-[44px] rounded-xl border border-white/10 bg-white/5 text-amber-400 flex items-center justify-center cursor-pointer"
+                          title="Đưa lên đầu"
+                        >
+                          <ArrowUpToLine className="w-4 h-4" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => sendMessage({ type: 'queue:remove', itemId: item.id })}
+                        className="min-w-[44px] min-h-[44px] rounded-xl border border-white/10 bg-white/5 text-rose-400 flex items-center justify-center cursor-pointer"
+                        title="Xóa bài"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: REMOTE CONTROL */}
+        {tab === 'controls' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Now Playing, Replay & Volume Deck */}
+            <div className="bg-[#131620] border border-white/[0.08] rounded-2xl p-5 space-y-5">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-display text-lg font-bold text-white">Âm thanh &amp; Phát lại</h2>
+                <button
+                  type="button"
+                  disabled={!currentSong}
+                  onClick={() => sendMessage({ type: 'player:command', command: 'replay' })}
+                  className="min-h-[44px] px-4 rounded-xl border border-white/12 bg-white/5 text-white hover:bg-white/10 disabled:opacity-35 inline-flex items-center gap-2 text-xs font-medium cursor-pointer active:scale-95 transition-transform"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Hát lại</span>
+                </button>
+              </div>
+
+              {currentSong ? (
+                <div className="flex items-center gap-3 p-3 rounded-xl bg-[#090A0F]/80 border border-white/[0.06]">
+                  <img
+                    src={currentSong.thumbnail}
+                    alt={currentSong.title}
+                    referrerPolicy="no-referrer"
+                    className="w-14 h-10 rounded-lg object-cover bg-slate-800 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] text-amber-400 font-medium">
+                      {playbackState === 'paused' ? 'Đang tạm dừng' : 'Đang phát trên TV'}
+                    </div>
+                    <div className="text-xs font-semibold text-white truncate">{currentSong.title}</div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl bg-[#090A0F]/60 border border-white/[0.06] text-xs text-slate-400">
+                  Chưa có bài hát đang phát. Chọn bài từ tab Tìm bài để bắt đầu.
+                </div>
+              )}
+
+              {/* Volume Control */}
+              <div className="space-y-2.5 pt-2 border-t border-white/10">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400">Âm lượng TV</span>
+                  <span className="font-mono-num text-amber-400 font-semibold">
+                    {isMuted ? 'Đã tắt tiếng' : `${volume}%`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => sendMessage({ type: 'player:command', command: 'mute' })}
+                    className="min-w-[48px] min-h-[48px] rounded-xl border border-white/12 bg-white/5 flex items-center justify-center cursor-pointer"
+                  >
+                    {isMuted ? <VolumeX className="w-5 h-5 text-rose-400" /> : <Volume2 className="w-5 h-5" />}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={isMuted ? 0 : volume}
+                    onChange={(e) =>
+                      sendMessage({ type: 'player:command', command: 'volume', value: Number(e.target.value) })
+                    }
+                    className="flex-1 h-2 accent-amber-500 cursor-pointer"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Cheer Reactions & Singer Identity */}
+            <div className="bg-[#131620] border border-white/[0.08] rounded-2xl p-5 flex flex-col justify-between space-y-5">
+              <div className="space-y-3">
+                <h2 className="font-display text-lg font-bold text-white">Hiệu ứng cổ vũ lên TV</h2>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Chạm để phát âm thanh &amp; hiệu ứng cổ vũ trực tiếp lên màn hình TV.
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                  {(
+                    [
+                      { kind: 'applause', label: 'Vỗ tay', Icon: Sparkles, color: 'text-amber-400' },
+                      { kind: 'cheer', label: 'Cổ vũ', Icon: Megaphone, color: 'text-emerald-400' },
+                      { kind: 'laugh', label: 'Cười', Icon: Laugh, color: 'text-yellow-300' },
+                      { kind: 'awesome', label: 'Quá đỉnh', Icon: Star, color: 'text-amber-300' },
+                      { kind: 'fire', label: 'Cháy', Icon: Flame, color: 'text-rose-400' },
+                      { kind: 'dj_horn', label: 'Còi DJ', Icon: Radio, color: 'text-sky-400' },
+                      { kind: 'heart', label: 'Thả tim', Icon: Heart, color: 'text-pink-400' },
+                      { kind: 'encore', label: 'Hát thêm', Icon: Music2, color: 'text-amber-400' },
+                    ] satisfies Array<{
+                      kind: CheerEvent['kind'];
+                      label: string;
+                      Icon: typeof Sparkles;
+                      color: string;
+                    }>
+                  ).map(({ kind, label, Icon, color }) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => {
+                        sendMessage({ type: 'stage:cheer', kind, sender: singerName });
+                        showToast(`Đã gửi ${label} lên TV`);
+                      }}
+                      className="min-h-[54px] px-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-medium flex flex-col items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
+                    >
+                      <Icon className={`w-4 h-4 ${color}`} />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-3 border-t border-white/10">
+                <label className="block text-xs text-slate-400">Tên người chọn bài</label>
+                <input
+                  type="text"
+                  value={singerName}
+                  onChange={(e) => handleSaveSingerName(e.target.value)}
+                  placeholder="Nhập tên của bạn"
+                  className="w-full h-11 px-3 rounded-xl bg-[#090A0F] border border-white/15 text-sm text-white"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Toast Feedback */}
+      {toast && (
+        <div className="fixed bottom-36 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-semibold text-xs shadow-xl whitespace-nowrap">
+          {toast}
+        </div>
+      )}
+
+      {/* Fixed Bottom Dock: Toolbar (Tìm bài, Hàng chờ, Điều khiển) above Playback & Seek Controls */}
+      <div className="fixed bottom-0 left-0 right-0 z-40 bg-[#0D0F17]/96 backdrop-blur-md border-t border-white/[0.08]">
+        {/* Row 1: Navigation Toolbar */}
+        <nav className="h-12 grid grid-cols-3 items-center border-b border-white/[0.06] max-w-5xl mx-auto">
+          <button
+            type="button"
+            onClick={() => setTab('search')}
+            className={`h-full flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              tab === 'search' ? 'text-amber-400 font-semibold' : 'text-slate-400'
+            }`}
+          >
+            <Search className="w-4 h-4 shrink-0" />
+            <span className="text-xs">Tìm bài</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTab('queue')}
+            className={`h-full flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              tab === 'queue' ? 'text-amber-400 font-semibold' : 'text-slate-400'
+            }`}
+          >
+            <ListMusic className="w-4 h-4 shrink-0" />
+            <span className="text-xs">Hàng chờ ({queue.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTab('controls')}
+            className={`h-full flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              tab === 'controls' ? 'text-amber-400 font-semibold' : 'text-slate-400'
+            }`}
+          >
+            <Sliders className="w-4 h-4 shrink-0" />
+            <span className="text-xs">Điều khiển</span>
+          </button>
+        </nav>
+
+        {/* Row 2: Tạm dừng, Qua bài, Tua bài placed below the Toolbar */}
+        <div className="max-w-5xl mx-auto px-3 py-2 space-y-1.5">
+          {/* Seek Slider Row */}
+          <div className="flex items-center gap-2.5">
+            <span className="font-mono-num text-[11px] text-slate-400 w-9 text-right shrink-0">
+              {formatSeconds(displayedTime)}
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={duration > 0 ? Math.floor(duration) : 100}
+              value={duration > 0 ? Math.min(Math.floor(duration), Math.floor(displayedTime)) : 0}
+              disabled={!currentSong || duration <= 0}
+              onPointerDown={() => {
+                setIsScrubbing(true);
+                setScrubTime(displayedTime);
+              }}
+              onTouchStart={() => {
+                setIsScrubbing(true);
+                setScrubTime(displayedTime);
+              }}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                setScrubTime(val);
+                if (!isScrubbing) {
+                  commitSeek(val);
+                }
+              }}
+              onPointerUp={(e) => {
+                const val = Number((e.target as HTMLInputElement).value);
+                setIsScrubbing(false);
+                commitSeek(val);
+              }}
+              onTouchEnd={(e) => {
+                const val = Number((e.target as HTMLInputElement).value);
+                setIsScrubbing(false);
+                commitSeek(val);
+              }}
+              aria-label="Thanh tua bài hát"
+              className="flex-1 h-2 accent-amber-500 cursor-pointer disabled:opacity-35"
+            />
+            <span className="font-mono-num text-[11px] text-slate-400 w-9 shrink-0">
+              {formatSeconds(duration)}
+            </span>
+          </div>
+
+          {/* Transport Buttons: Tua lùi, Tạm dừng/Phát, Tua tới, Qua bài */}
+          <div className="grid grid-cols-4 gap-2">
+            <button
+              type="button"
+              disabled={!currentSong}
+              onClick={() => commitSeek(displayedTime - 15)}
+              className="min-h-[44px] px-2 rounded-xl border border-white/12 bg-white/5 text-slate-200 hover:bg-white/10 disabled:opacity-35 flex items-center justify-center gap-1 text-xs font-medium cursor-pointer active:scale-95 transition-transform whitespace-nowrap"
+              title="Tua lùi 15 giây"
+            >
+              <Rewind className="w-4 h-4 shrink-0" />
+              <span>-15s</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!currentSong}
+              onClick={() => sendMessage({ type: 'player:command', command: 'toggle' })}
+              className="min-h-[44px] px-2 rounded-xl bg-amber-500 text-slate-950 font-semibold hover:bg-amber-400 disabled:opacity-35 flex items-center justify-center gap-1 text-xs cursor-pointer active:scale-95 transition-transform whitespace-nowrap"
+              aria-label={playbackState === 'playing' ? 'Tạm dừng' : 'Phát'}
+            >
+              {playbackState === 'playing' ? (
+                <>
+                  <Pause className="w-4 h-4 shrink-0" />
+                  <span>Tạm dừng</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4 shrink-0" />
+                  <span>Phát</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={!currentSong}
+              onClick={() => commitSeek(displayedTime + 15)}
+              className="min-h-[44px] px-2 rounded-xl border border-white/12 bg-white/5 text-slate-200 hover:bg-white/10 disabled:opacity-35 flex items-center justify-center gap-1 text-xs font-medium cursor-pointer active:scale-95 transition-transform whitespace-nowrap"
+              title="Tua tới 15 giây"
+            >
+              <FastForward className="w-4 h-4 shrink-0" />
+              <span>+15s</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!currentSong && queue.length === 0}
+              onClick={() => sendMessage({ type: 'player:command', command: 'next' })}
+              className="min-h-[44px] px-2 rounded-xl border border-white/12 bg-white/5 text-white hover:bg-white/10 disabled:opacity-35 flex items-center justify-center gap-1 text-xs font-medium cursor-pointer active:scale-95 transition-transform whitespace-nowrap"
+              aria-label="Qua bài"
+            >
+              <SkipForward className="w-4 h-4 shrink-0" />
+              <span>Qua bài</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

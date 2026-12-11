@@ -1,0 +1,10 @@
+{
+  "name": "HTKaraoke YouTube \u0026 Remote",
+  "description": "Ứng dụng hát Karaoke cho Android TV và Android Box nguồn YouTube, tích hợp chấm điểm giọng hát trực tiếp và điều khiển chọn bài bằng điện thoại.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

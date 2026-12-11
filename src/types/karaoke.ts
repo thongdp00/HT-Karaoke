@@ -1,0 +1,67 @@
+export interface YouTubeSong {
+  videoId: string;
+  title: string;
+  channel: string;
+  duration: string;
+  views?: string;
+  thumbnail: string;
+}
+
+export interface QueueItem extends YouTubeSong {
+  id: string;
+  requestedBy: string;
+  addedAt: number;
+}
+
+export interface ConnectedRemote {
+  id: string;
+  name: string;
+  joinedAt: number;
+}
+
+export interface CheerEvent {
+  id: string;
+  kind: 'applause' | 'cheer' | 'laugh' | 'awesome' | 'fire' | 'dj_horn' | 'heart' | 'encore';
+  sender: string;
+  timestamp: number;
+}
+
+export type PlaybackStatus = 'idle' | 'playing' | 'paused';
+
+export interface RoomState {
+  roomCode: string;
+  currentSong: QueueItem | null;
+  queue: QueueItem[];
+  playbackState: PlaybackStatus;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  isMuted: boolean;
+  tvConnected: boolean;
+  remotes: ConnectedRemote[];
+  seekRequest: { seq: number; time: number } | null;
+  replaySeq: number;
+}
+
+export type ClientRole = 'tv' | 'remote';
+
+export type ClientMessage =
+  | { type: 'room:join'; roomCode: string; role: ClientRole; deviceName?: string }
+  | { type: 'queue:add'; song: YouTubeSong; requestedBy?: string; priority?: boolean }
+  | { type: 'queue:play_now'; song: YouTubeSong; requestedBy?: string }
+  | { type: 'queue:remove'; itemId: string }
+  | { type: 'queue:promote'; itemId: string }
+  | { type: 'queue:clear' }
+  | {
+      type: 'player:command';
+      command: 'play' | 'pause' | 'toggle' | 'next' | 'replay' | 'seek' | 'volume' | 'mute';
+      value?: number | boolean;
+    }
+  | { type: 'player:progress'; currentTime: number; duration: number; playbackState?: PlaybackStatus }
+  | { type: 'player:ended' }
+  | { type: 'stage:cheer'; kind: CheerEvent['kind']; sender?: string };
+
+export type ServerMessage =
+  | { type: 'room:state'; state: RoomState }
+  | { type: 'stage:cheer'; cheer: CheerEvent }
+  | { type: 'error'; message: string };
