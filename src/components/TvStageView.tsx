@@ -342,11 +342,19 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
   }, [enterBrowserFullscreen]);
 
   const isToolbarShown =
-    !shouldAutoHideToolbar || toolbarVisible || showQueueDrawer || showQrModal || isScrubbing;
+    !shouldAutoHideToolbar ||
+    playbackState === 'ended' ||
+    toolbarVisible ||
+    showQueueDrawer ||
+    showQrModal ||
+    isScrubbing;
 
   return (
     <div
       ref={stageContainerRef}
+      data-testid="tv-stage"
+      data-state={playbackState}
+      data-room={roomCode}
       onMouseMove={() => {
         if (shouldAutoHideToolbar) revealToolbar(3000);
       }}
@@ -384,9 +392,13 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
         {currentSong ? (
           <div className="fixed inset-0 w-[100vw] h-[100vh] z-[9999] bg-black overflow-hidden">
             <YouTubeStagePlayer
+              roomCode={roomCode}
+              remoteUrl={remoteUrl}
               songId={currentSong.id}
               videoId={currentSong.videoId}
               songTitle={currentSong.title}
+              nextSongTitle={queue[0]?.title}
+              hasNextSong={queue.length > 0}
               playbackState={playbackState}
               volume={volume}
               isMuted={isMuted}
@@ -406,6 +418,10 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
               onResume={() => {
                 handleUserInteract();
                 sendMessage({ type: 'player:command', command: 'play' });
+              }}
+              onReplay={() => {
+                handleUserInteract();
+                sendMessage({ type: 'player:command', command: 'replay' });
               }}
               onNext={() => sendMessage({ type: 'player:command', command: 'next' })}
               onUserInteract={handleUserInteract}

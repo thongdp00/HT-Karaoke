@@ -26,7 +26,7 @@ export interface CheerEvent {
   timestamp: number;
 }
 
-export type PlaybackStatus = 'idle' | 'playing' | 'paused';
+export type PlaybackStatus = 'idle' | 'playing' | 'paused' | 'ended';
 
 export interface RoomState {
   roomCode: string;
