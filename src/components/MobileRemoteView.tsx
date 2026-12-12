@@ -730,11 +730,7 @@ export function MobileRemoteView({
                   />
                   <div className="min-w-0 flex-1">
                     <div className="text-[11px] text-amber-400 font-medium">
-                      {playbackState === 'paused'
-                        ? 'Đang tạm dừng'
-                        : playbackState === 'ended'
-                          ? 'Bài hát đã kết thúc'
-                          : 'Đang phát trên TV'}
+                      {playbackState === 'paused' ? 'Đang tạm dừng' : 'Đang phát trên TV'}
                     </div>
                     <div className="text-xs font-semibold text-white truncate">{currentSong.title}</div>
                   </div>

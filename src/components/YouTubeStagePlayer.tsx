@@ -1,13 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Play, RotateCcw, SkipForward, Volume2 } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
+import { Play, SkipForward, Volume2 } from 'lucide-react';
 import type { PlaybackStatus } from '../types/karaoke';
-import {
-  YT_PLAYER_STATE,
-  isYouTubeEndedState,
-  shouldShowPlayerOverlay,
-  shouldTriggerPreEndTransition,
-} from '../utils/playerState';
 
 interface YTPlayer {
   playVideo: () => void;
@@ -98,13 +91,9 @@ function disableYouTubeCaptions(player: YTPlayer | null | undefined) {
 }
 
 interface YouTubeStagePlayerProps {
-  roomCode: string;
-  remoteUrl?: string;
   songId?: string;
   videoId: string;
   songTitle?: string;
-  nextSongTitle?: string;
-  hasNextSong?: boolean;
   playbackState: PlaybackStatus;
   volume: number;
   isMuted: boolean;
@@ -115,19 +104,14 @@ interface YouTubeStagePlayerProps {
   onEnded: () => void;
   onPlaybackError: (msg: string) => void;
   onResume?: () => void;
-  onReplay?: () => void;
   onNext?: () => void;
   onUserInteract?: () => void;
 }
 
 export function YouTubeStagePlayer({
-  roomCode,
-  remoteUrl,
   songId,
   videoId,
   songTitle,
-  nextSongTitle,
-  hasNextSong = false,
   playbackState,
   volume,
   isMuted,
@@ -138,7 +122,6 @@ export function YouTubeStagePlayer({
   onEnded,
   onPlaybackError,
   onResume,
-  onReplay,
   onNext,
   onUserInteract,
 }: YouTubeStagePlayerProps) {
@@ -163,7 +146,6 @@ export function YouTubeStagePlayer({
   const playbackStateRef = useRef(playbackState);
   const volumeRef = useRef(volume);
   const isMutedRef = useRef(isMuted);
-  const hasNextSongRef = useRef(hasNextSong);
   const onProgressRef = useRef(onProgress);
   const onEndedRef = useRef(onEnded);
   const onPlaybackErrorRef = useRef(onPlaybackError);
@@ -172,7 +154,6 @@ export function YouTubeStagePlayer({
   playbackStateRef.current = playbackState;
   volumeRef.current = volume;
   isMutedRef.current = isMuted;
-  hasNextSongRef.current = hasNextSong;
   onProgressRef.current = onProgress;
   onEndedRef.current = onEnded;
   onPlaybackErrorRef.current = onPlaybackError;
@@ -303,12 +284,12 @@ export function YouTubeStagePlayer({
           },
           onStateChange: (e) => {
             if (!mounted) return;
-            const ytEnded = window.YT?.PlayerState?.ENDED;
-            if (e.data === YT_PLAYER_STATE.PLAYING || e.data === YT_PLAYER_STATE.BUFFERING) {
+            const endedState = window.YT?.PlayerState?.ENDED ?? 0;
+            if (e.data === 1 || e.data === 3) {
               disableYouTubeCaptions(e.target);
             }
-            if (e.data === YT_PLAYER_STATE.PLAYING) {
-              if (!endedTriggeredRef.current && playbackStateRef.current !== 'ended') {
+            if (e.data === 1) {
+              if (!endedTriggeredRef.current) {
                 if (endingResetTimerRef.current !== null) {
                   window.clearTimeout(endingResetTimerRef.current);
                   endingResetTimerRef.current = null;
@@ -318,11 +299,10 @@ export function YouTubeStagePlayer({
               if (hasInteractedRef.current) {
                 setNeedsInteraction(false);
               }
-            } else if (isYouTubeEndedState(e.data, ytEnded)) {
+            } else if (e.data === endedState) {
               if (!endedTriggeredRef.current) {
                 endedTriggeredRef.current = true;
                 setIsEndingCover(true);
-                setNeedsInteraction(false);
                 onEndedRef.current();
               }
             }
@@ -350,44 +330,22 @@ export function YouTubeStagePlayer({
 
       progressInterval = window.setInterval(() => {
         if (!readyRef.current || !playerRef.current) return;
-        if (endedTriggeredRef.current || playbackStateRef.current === 'ended') return;
         try {
           const cur = playerRef.current.getCurrentTime() || 0;
           const dur = playerRef.current.getDuration() || 0;
           const st = playerRef.current.getPlayerState();
-
-          if (
-            shouldTriggerPreEndTransition({
-              playerState: st,
-              currentTime: cur,
-              duration: dur,
-              alreadyTriggered: endedTriggeredRef.current,
-            })
-          ) {
-            endedTriggeredRef.current = true;
-            setIsEndingCover(true);
-            setNeedsInteraction(false);
-            if (!hasNextSongRef.current) {
-              try {
-                playerRef.current.pauseVideo();
-              } catch {
-                // ignore
-              }
-            }
-            onEndedRef.current();
-            return;
-          }
-
-          if (isYouTubeEndedState(st, window.YT?.PlayerState?.ENDED)) {
-            return;
-          }
-
           const mappedStatus: PlaybackStatus | undefined =
-            st === YT_PLAYER_STATE.PLAYING
-              ? 'playing'
-              : st === YT_PLAYER_STATE.PAUSED
-                ? 'paused'
-                : undefined;
+            st === 1 ? 'playing' : st === 2 ? 'paused' : undefined;
+
+          // Intercept right before YouTube reveals its end-screen suggestion grid
+          if (st === 1 && dur > 8 && cur >= dur - 1.2) {
+            if (!endedTriggeredRef.current) {
+              endedTriggeredRef.current = true;
+              setIsEndingCover(true);
+              onEndedRef.current();
+            }
+            return;
+          }
 
           const now = Date.now();
           if (now - lastProgressEmitRef.current >= 950) {
@@ -477,19 +435,8 @@ export function YouTubeStagePlayer({
     }
   }, [songId, videoId]);
 
-  // Sync play/pause/ended
+  // Sync play/pause
   useEffect(() => {
-    if (playbackState === 'ended') {
-      endedTriggeredRef.current = true;
-      setIsEndingCover(false);
-    } else if (playbackState === 'playing' && replaySeq === lastReplaySeqRef.current) {
-      // If transitioning back to playing from paused/ended via server, keep cover clean unless switching
-      if (endedTriggeredRef.current) {
-        endedTriggeredRef.current = false;
-        setIsEndingCover(false);
-      }
-    }
-
     if (!readyRef.current || !playerRef.current) return;
     try {
       const ytState = playerRef.current.getPlayerState();
@@ -497,13 +444,11 @@ export function YouTubeStagePlayer({
         playerRef.current.playVideo();
       } else if (playbackState === 'paused' && ytState === 1) {
         playerRef.current.pauseVideo();
-      } else if (playbackState === 'ended' && ytState === 1) {
-        playerRef.current.pauseVideo();
       }
     } catch {
       // ignore
     }
-  }, [playbackState, replaySeq]);
+  }, [playbackState]);
 
   // Sync volume & mute (keep muted until user interacts so browser autoplay is not interrupted)
   useEffect(() => {
@@ -543,11 +488,11 @@ export function YouTubeStagePlayer({
 
   // Handle replay request
   useEffect(() => {
+    if (!readyRef.current || !playerRef.current) return;
     if (replaySeq !== lastReplaySeqRef.current) {
       lastReplaySeqRef.current = replaySeq;
       endedTriggeredRef.current = false;
       setIsEndingCover(false);
-      if (!readyRef.current || !playerRef.current) return;
       playerRef.current.seekTo(0, true);
       playerRef.current.playVideo();
     }
@@ -557,33 +502,8 @@ export function YouTubeStagePlayer({
     unlockTvAudioAndPlay(undefined, true);
   };
 
-  const handleOverlayReplay = () => {
-    endedTriggeredRef.current = false;
-    setIsEndingCover(false);
-    unlockTvAudioAndPlay(undefined, true);
-    if (onReplay) {
-      onReplay();
-    } else if (readyRef.current && playerRef.current) {
-      playerRef.current.seekTo(0, true);
-      playerRef.current.playVideo();
-    }
-  };
-
-  const showEndOrWaitingOverlay = shouldShowPlayerOverlay({
-    playbackState,
-    isEndingCover,
-  });
-
-  const isSwitchingTrack = isEndingCover && hasNextSong && playbackState !== 'ended';
-
   return (
-    <div
-      data-testid="youtube-stage-player"
-      data-video-id={videoId}
-      data-song-id={songId || videoId}
-      data-state={showEndOrWaitingOverlay ? (isSwitchingTrack ? 'switching' : 'ended') : playbackState}
-      className="relative w-full h-full bg-black overflow-hidden"
-    >
+    <div className="relative w-full h-full bg-black overflow-hidden">
       {/* pointer-events-none prevents hover/click from exposing YouTube's title bar, Watch on YouTube, or Video khác */}
       <div
         ref={containerRef}
@@ -594,90 +514,15 @@ export function YouTubeStagePlayer({
       <div className="pointer-events-none absolute top-0 right-0 w-52 h-16 bg-gradient-to-bl from-black via-black/85 to-transparent z-10" />
       <div className="pointer-events-none absolute bottom-0 right-0 w-44 h-14 bg-gradient-to-tl from-black via-black/95 to-transparent z-10" />
 
-      {/* Persistent Player Overlay (position: absolute; inset: 0; z-index: 20; hidden/display:none when singing) */}
-      <div
-        data-testid="player-end-overlay"
-        data-visible={showEndOrWaitingOverlay ? 'true' : 'false'}
-        aria-hidden={!showEndOrWaitingOverlay}
-        className={`absolute inset-0 z-20 ${
-          showEndOrWaitingOverlay ? 'flex' : 'hidden'
-        } flex-col items-center justify-center bg-[#090A0F] p-6 pb-20 text-center`}
-      >
-        <div className="w-full max-w-lg bg-[#131620]/95 border border-white/12 rounded-2xl p-6 sm:p-7 shadow-2xl space-y-5">
-          {isSwitchingTrack ? (
-            <>
-              <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-                Đang chuyển bài hát tiếp theo...
-              </div>
-              {nextSongTitle && (
-                <h3 className="font-display text-xl sm:text-2xl font-bold text-white line-clamp-2">
-                  {nextSongTitle}
-                </h3>
-              )}
-              <div className="text-xs text-slate-400">
-                Mã phòng <span className="font-mono-num text-amber-400 font-semibold">{roomCode}</span>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="space-y-1.5">
-                <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-                  Bài hát đã kết thúc
-                </div>
-                {songTitle && (
-                  <h3 className="font-display text-xl sm:text-2xl font-bold text-white line-clamp-2">
-                    {songTitle}
-                  </h3>
-                )}
-                <p className="text-xs text-slate-400">
-                  Hàng chờ đang trống. Quét mã hoặc nhập mã phòng để chọn bài tiếp theo.
-                </p>
-              </div>
-
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-5 py-1">
-                {remoteUrl && (
-                  <div className="inline-flex p-3 bg-white rounded-xl shrink-0">
-                    <QRCodeSVG value={remoteUrl} size={132} level="M" />
-                  </div>
-                )}
-                <div className="text-center sm:text-left space-y-1">
-                  <div className="text-xs text-slate-400">Mã phòng hát</div>
-                  <div
-                    data-testid="overlay-room-code"
-                    className="font-mono-num text-4xl font-bold tracking-widest text-amber-400"
-                  >
-                    {roomCode}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={handleOverlayReplay}
-                  className="tv-focusable inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-amber-500 text-slate-950 font-semibold text-sm hover:bg-amber-400 transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>Phát lại</span>
-                </button>
-                {onNext && (
-                  <button
-                    type="button"
-                    onClick={onNext}
-                    className="tv-focusable inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-white/15 bg-white/5 text-white font-medium text-sm hover:bg-white/10 transition-colors cursor-pointer"
-                  >
-                    <SkipForward className="w-4 h-4" />
-                    <span>{hasNextSong ? 'Phát bài tiếp theo' : 'Về màn hình chờ'}</span>
-                  </button>
-                )}
-              </div>
-            </>
-          )}
+      {/* End-of-song transition curtain: completely blocks YouTube end-screen suggestion grid */}
+      {isEndingCover && !needsInteraction && (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#090A0F] p-6 text-center space-y-2">
+          <div className="text-sm font-medium text-amber-400">Đang chuyển bài hát...</div>
         </div>
-      </div>
+      )}
 
       {/* Custom Pause Cover: completely hides YouTube's built-in "Video khác" paused shelf */}
-      {playbackState === 'paused' && !showEndOrWaitingOverlay && !needsInteraction && (
+      {playbackState === 'paused' && !isEndingCover && !needsInteraction && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#090A0F]/88 backdrop-blur-md p-6 text-center space-y-5">
           <div className="text-xs font-medium text-amber-400">Đang tạm dừng</div>
           {songTitle && (
@@ -710,7 +555,7 @@ export function YouTubeStagePlayer({
         </div>
       )}
 
-      {needsInteraction && !showEndOrWaitingOverlay && (
+      {needsInteraction && (
         <div
           id="tv-audio-overlay"
           onClick={handleManualUnlock}

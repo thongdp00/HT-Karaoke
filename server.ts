@@ -14,12 +14,6 @@ import type {
   ServerMessage,
   YouTubeSong,
 } from './src/types/karaoke.ts';
-import {
-  applyPlayerCommandTransition,
-  applyProgressUpdate,
-  applyQueueAddTransition,
-  applySongEndedTransition,
-} from './src/utils/playerState.ts';
 
 dotenv.config();
 
@@ -470,8 +464,21 @@ function broadcastToRole(roomCode: string, targetRole: ClientRole | 'all', msg: 
   }
 }
 
-function syncRoomState(roomCode: string, nextRoom: RoomState) {
-  rooms.set(roomCode, nextRoom);
+function advanceQueue(room: RoomState) {
+  if (room.queue.length > 0) {
+    const nextSong = room.queue.shift()!;
+    room.currentSong = nextSong;
+    room.playbackState = 'playing';
+    room.currentTime = 0;
+    room.duration = 0;
+    room.seekRequest = null;
+  } else {
+    room.currentSong = null;
+    room.playbackState = 'idle';
+    room.currentTime = 0;
+    room.duration = 0;
+    room.seekRequest = null;
+  }
 }
 
 async function startServer() {
@@ -580,7 +587,17 @@ async function startServer() {
             requestedBy: (msg.requestedBy || clientMeta.name || 'Khách').trim(),
             addedAt: Date.now(),
           };
-          syncRoomState(room.roomCode, applyQueueAddTransition(room, newItem, msg.priority));
+          if (!room.currentSong && room.playbackState === 'idle') {
+            room.currentSong = newItem;
+            room.playbackState = 'playing';
+            room.currentTime = 0;
+            room.duration = 0;
+            room.seekRequest = null;
+          } else if (msg.priority) {
+            room.queue.unshift(newItem);
+          } else {
+            room.queue.push(newItem);
+          }
           broadcastRoomState(room.roomCode);
           break;
         }
@@ -624,25 +641,50 @@ async function startServer() {
         }
 
         case 'player:command': {
-          syncRoomState(
-            room.roomCode,
-            applyPlayerCommandTransition(room, msg.command, msg.value)
-          );
+          const { command, value } = msg;
+          if (command === 'play') {
+            if (room.currentSong) room.playbackState = 'playing';
+          } else if (command === 'pause') {
+            if (room.currentSong && room.playbackState === 'playing') room.playbackState = 'paused';
+          } else if (command === 'toggle') {
+            if (room.currentSong) {
+              room.playbackState = room.playbackState === 'playing' ? 'paused' : 'playing';
+            }
+          } else if (command === 'next') {
+            advanceQueue(room);
+          } else if (command === 'replay') {
+            if (room.currentSong) {
+              room.playbackState = 'playing';
+              room.currentTime = 0;
+              room.replaySeq += 1;
+            }
+          } else if (command === 'seek' && typeof value === 'number' && Number.isFinite(value)) {
+            const maxDur = room.duration > 0 ? room.duration : value;
+            const clamped = Math.max(0, Math.min(maxDur, value));
+            room.currentTime = clamped;
+            room.seekRequest = { seq: (room.seekRequest?.seq || 0) + 1, time: clamped };
+          } else if (command === 'volume' && typeof value === 'number') {
+            room.volume = Math.max(0, Math.min(100, Math.round(value)));
+            if (room.volume > 0 && room.isMuted) room.isMuted = false;
+          } else if (command === 'mute') {
+            room.isMuted = typeof value === 'boolean' ? value : !room.isMuted;
+          }
           broadcastRoomState(room.roomCode);
           break;
         }
 
         case 'player:progress': {
-          syncRoomState(
-            room.roomCode,
-            applyProgressUpdate(room, msg.currentTime, msg.duration, msg.playbackState)
-          );
+          room.currentTime = msg.currentTime;
+          room.duration = msg.duration;
+          if (msg.playbackState) {
+            room.playbackState = msg.playbackState;
+          }
           broadcastRoomState(room.roomCode);
           break;
         }
 
         case 'player:ended': {
-          syncRoomState(room.roomCode, applySongEndedTransition(room));
+          advanceQueue(room);
           broadcastRoomState(room.roomCode);
           break;
         }
