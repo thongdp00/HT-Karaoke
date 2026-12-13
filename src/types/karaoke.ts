@@ -28,6 +28,13 @@ export interface CheerEvent {
 
 export type PlaybackStatus = 'idle' | 'playing' | 'paused';
 
+export interface SponsorBlockSegment {
+  UUID: string;
+  category: string;
+  segment: [number, number];
+  actionType?: string;
+}
+
 export interface RoomState {
   roomCode: string;
   currentSong: QueueItem | null;
@@ -41,6 +48,8 @@ export interface RoomState {
   remotes: ConnectedRemote[];
   seekRequest: { seq: number; time: number } | null;
   replaySeq: number;
+  sponsorSegments: SponsorBlockSegment[];
+  sponsorBlockEnabled: boolean;
 }
 
 export type ClientRole = 'tv' | 'remote';
@@ -54,7 +63,7 @@ export type ClientMessage =
   | { type: 'queue:clear' }
   | {
       type: 'player:command';
-      command: 'play' | 'pause' | 'toggle' | 'next' | 'replay' | 'seek' | 'volume' | 'mute';
+      command: 'play' | 'pause' | 'toggle' | 'next' | 'replay' | 'seek' | 'volume' | 'mute' | 'sponsorblock';
       value?: number | boolean;
     }
   | { type: 'player:progress'; currentTime: number; duration: number; playbackState?: PlaybackStatus }

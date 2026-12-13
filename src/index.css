@@ -59,3 +59,27 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Global Ad, Suggestion, Cover Thumbnail & Trending Blocker */
+iframe[src*="doubleclick"],
+iframe[src*="googlesyndication"],
+iframe[src*="googleadservices"],
+iframe[src*="/pagead/"],
+iframe[src*="trending"],
+iframe[src*="related"],
+.ytp-endscreen-content,
+.ytp-ce-element,
+.ytp-pause-overlay,
+.ytp-pause-overlay-container,
+.ytp-cued-thumbnail-overlay,
+.ytp-cued-thumbnail-overlay-image,
+.ytp-thumbnail-overlay,
+.ytp-ad-module,
+.video-ads,
+[data-is-trending="true"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+

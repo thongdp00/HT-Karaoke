@@ -58,7 +58,6 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
   const [hasUserInteracted, setHasUserInteracted] = useState<boolean>(
     () => typeof navigator !== 'undefined' && Boolean(navigator.userActivation?.hasBeenActive)
   );
-  const [stageNotice, setStageNotice] = useState<string | null>(null);
   const [cheers, setCheers] = useState<CheerEvent[]>([]);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
@@ -223,7 +222,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
     };
   }, []);
 
-  // Auto-hide bottom toolbar 2s after a song starts (even from Remote without Fullscreen API) or after entering Fullscreen
+  // Keep bottom toolbar hidden while a song is playing (reveal only on TV mouse/touch/key interaction)
   useEffect(() => {
     if (!shouldAutoHideToolbar) {
       clearHideToolbarTimer();
@@ -237,8 +236,8 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
       return;
     }
 
-    setToolbarVisible(true);
-    scheduleHideToolbar(2000);
+    clearHideToolbarTimer();
+    setToolbarVisible(false);
     return () => {
       clearHideToolbarTimer();
     };
@@ -250,7 +249,6 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
     showQrModal,
     isScrubbing,
     clearHideToolbarTimer,
-    scheduleHideToolbar,
   ]);
 
   // Sync browser Fullscreen state
@@ -328,9 +326,8 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
     sendMessage({ type: 'player:ended' });
   }, [sendMessage]);
 
-  const handlePlaybackError = useCallback((msg: string) => {
-    setStageNotice(msg);
-    window.setTimeout(() => setStageNotice(null), 5000);
+  const handlePlaybackError = useCallback(() => {
+    // Keep Video Player surface completely clean without overlaying error banners
   }, []);
 
   const handleUserInteract = useCallback(() => {
@@ -410,45 +407,6 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
               onNext={() => sendMessage({ type: 'player:command', command: 'next' })}
               onUserInteract={handleUserInteract}
             />
-
-            {/* Cheer Floating Reactions Overlay */}
-            <div
-              className={`pointer-events-none absolute ${
-                isToolbarShown ? 'bottom-20' : 'bottom-6'
-              } left-6 right-6 z-40 flex flex-col items-start gap-2.5 transition-all duration-300`}
-            >
-              <AnimatePresence>
-                {cheers.map((c) => {
-                  const info = CHEER_DISPLAY[c.kind] || CHEER_DISPLAY.applause;
-                  return (
-                    <motion.div
-                      key={c.id}
-                      initial={{ opacity: 0, y: 28, scale: 0.9 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -24, scale: 0.95 }}
-                      transition={{ duration: 0.25 }}
-                      className="bg-[#131620]/92 backdrop-blur-md border border-amber-500/40 text-white px-5 py-2.5 rounded-2xl text-base font-semibold shadow-2xl flex items-center gap-3"
-                    >
-                      <span className="text-2xl leading-none">{info.emoji}</span>
-                      <span>
-                        <span className="text-amber-400">{c.sender}</span>: {info.label}
-                      </span>
-                    </motion.div>
-                  );
-                })}
-              </AnimatePresence>
-            </div>
-
-            {/* Stage Notification Banner */}
-            {stageNotice && (
-              <div
-                className={`absolute ${
-                  isToolbarShown ? 'bottom-20' : 'bottom-6'
-                } right-6 z-40 max-w-md bg-[#131620]/95 border border-amber-500/40 text-amber-200 px-4 py-3 rounded-xl text-sm shadow-xl transition-all duration-300`}
-              >
-                {stageNotice}
-              </div>
-            )}
           </div>
         ) : (
           /* Idle TV Stage Screen: QR Only */

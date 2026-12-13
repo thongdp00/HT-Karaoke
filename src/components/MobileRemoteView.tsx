@@ -27,6 +27,8 @@ import {
 } from 'lucide-react';
 import { useRoomSocket } from '../hooks/useRoomSocket';
 import type { CheerEvent, YouTubeSong } from '../types/karaoke';
+import { getSponsorCategoryMeta } from '../utils/youtubeEmbedProxy';
+import { SponsorTimelineOverlay } from './SponsorTimelineOverlay';
 
 interface SpeechRecognitionEventLike {
   resultIndex: number;
@@ -343,6 +345,8 @@ export function MobileRemoteView({
   const isMuted = roomState?.isMuted ?? false;
   const currentTime = roomState?.currentTime ?? 0;
   const duration = roomState?.duration ?? 0;
+  const sponsorSegments = roomState?.sponsorSegments || [];
+  const sponsorBlockEnabled = roomState?.sponsorBlockEnabled ?? true;
 
   const displayedTime = isScrubbing
     ? scrubTime
@@ -769,6 +773,52 @@ export function MobileRemoteView({
                   />
                 </div>
               </div>
+
+              {/* SponsorBlock Auto-Skip Toggle & Detected Segments */}
+              <div className="space-y-2.5 pt-3 border-t border-white/10">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-medium text-white">SponsorBlock tự động bỏ qua</div>
+                    <div className="text-[11px] text-slate-400">
+                      Tài trợ, mở đầu, kết thúc &amp; đoạn nói ngoài bài hát
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => sendMessage({ type: 'player:command', command: 'sponsorblock' })}
+                    aria-pressed={sponsorBlockEnabled}
+                    className={`min-h-[36px] px-3.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                      sponsorBlockEnabled
+                        ? 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
+                        : 'border-white/12 bg-white/5 text-slate-400'
+                    }`}
+                  >
+                    {sponsorBlockEnabled ? 'Đang bật' : 'Đã tắt'}
+                  </button>
+                </div>
+
+                {sponsorSegments.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {sponsorSegments.map((seg) => {
+                      const meta = getSponsorCategoryMeta(seg.category);
+                      return (
+                        <span
+                          key={seg.UUID}
+                          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#090A0F] border border-white/10 text-[11px] text-slate-300 font-mono-num"
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: meta.color }}
+                          />
+                          <span>
+                            {meta.label} ({formatSeconds(seg.segment[0])}–{formatSeconds(seg.segment[1])})
+                          </span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Cheer Reactions & Singer Identity */}
@@ -874,45 +924,52 @@ export function MobileRemoteView({
 
         {/* Row 2: Tạm dừng, Qua bài, Tua bài placed below the Toolbar */}
         <div className="max-w-5xl mx-auto px-3 py-2 space-y-1.5">
-          {/* Seek Slider Row */}
+          {/* Seek Slider Row with SponsorBlock Timeline Markers */}
           <div className="flex items-center gap-2.5">
             <span className="font-mono-num text-[11px] text-slate-400 w-9 text-right shrink-0">
               {formatSeconds(displayedTime)}
             </span>
-            <input
-              type="range"
-              min={0}
-              max={duration > 0 ? Math.floor(duration) : 100}
-              value={duration > 0 ? Math.min(Math.floor(duration), Math.floor(displayedTime)) : 0}
-              disabled={!currentSong || duration <= 0}
-              onPointerDown={() => {
-                setIsScrubbing(true);
-                setScrubTime(displayedTime);
-              }}
-              onTouchStart={() => {
-                setIsScrubbing(true);
-                setScrubTime(displayedTime);
-              }}
-              onChange={(e) => {
-                const val = Number(e.target.value);
-                setScrubTime(val);
-                if (!isScrubbing) {
+            <div className="relative flex-1 flex items-center">
+              <SponsorTimelineOverlay
+                segments={sponsorSegments}
+                duration={duration}
+                enabled={sponsorBlockEnabled}
+              />
+              <input
+                type="range"
+                min={0}
+                max={duration > 0 ? Math.floor(duration) : 100}
+                value={duration > 0 ? Math.min(Math.floor(duration), Math.floor(displayedTime)) : 0}
+                disabled={!currentSong || duration <= 0}
+                onPointerDown={() => {
+                  setIsScrubbing(true);
+                  setScrubTime(displayedTime);
+                }}
+                onTouchStart={() => {
+                  setIsScrubbing(true);
+                  setScrubTime(displayedTime);
+                }}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setScrubTime(val);
+                  if (!isScrubbing) {
+                    commitSeek(val);
+                  }
+                }}
+                onPointerUp={(e) => {
+                  const val = Number((e.target as HTMLInputElement).value);
+                  setIsScrubbing(false);
                   commitSeek(val);
-                }
-              }}
-              onPointerUp={(e) => {
-                const val = Number((e.target as HTMLInputElement).value);
-                setIsScrubbing(false);
-                commitSeek(val);
-              }}
-              onTouchEnd={(e) => {
-                const val = Number((e.target as HTMLInputElement).value);
-                setIsScrubbing(false);
-                commitSeek(val);
-              }}
-              aria-label="Thanh tua bài hát"
-              className="flex-1 h-2 accent-amber-500 cursor-pointer disabled:opacity-35"
-            />
+                }}
+                onTouchEnd={(e) => {
+                  const val = Number((e.target as HTMLInputElement).value);
+                  setIsScrubbing(false);
+                  commitSeek(val);
+                }}
+                aria-label="Thanh tua bài hát"
+                className="relative z-20 w-full h-2 accent-amber-500 cursor-pointer disabled:opacity-35"
+              />
+            </div>
             <span className="font-mono-num text-[11px] text-slate-400 w-9 shrink-0">
               {formatSeconds(duration)}
             </span>

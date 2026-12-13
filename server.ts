@@ -12,8 +12,19 @@ import type {
   QueueItem,
   RoomState,
   ServerMessage,
+  SponsorBlockSegment,
   YouTubeSong,
 } from './src/types/karaoke.ts';
+import {
+  extractWidgetApiUrl,
+  injectTizenTubeIntoEmbedHtml,
+  isBlockedAdOrTrackingUrl,
+  parseSponsorBlockSegments,
+  patchIframeApiScript,
+  patchWidgetApiScript,
+  SPONSORBLOCK_CATEGORIES,
+  stripYouTubeAdAndSuggestionPayloads,
+} from './src/utils/youtubeEmbedProxy.ts';
 
 dotenv.config();
 
@@ -28,12 +39,12 @@ const PORT = Number(process.env.PORT || 3000);
 const CURATED_CATALOG: Record<string, YouTubeSong[]> = {
   trending: [
     {
-      videoId: 'xypzMU5mMPY',
-      title: 'Sơn Tùng M-TP - Chúng Ta Của Hiện Tại (Karaoke Beat Chuẩn)',
-      channel: 'Karaoke Nhạc Việt',
-      duration: '5:02',
+      videoId: 'PRJrya1ZMjk',
+      title: '[KARAOKE] SAO CŨNG ĐƯỢC - THÀNH ĐẠT | BEAT GỐC ♪',
+      channel: 'THÀNH ĐẠT MUSIC',
+      duration: '5:22',
       views: '4.2M lượt xem',
-      thumbnail: 'https://i.ytimg.com/vi/xypzMU5mMPY/hqdefault.jpg',
+      thumbnail: 'https://i.ytimg.com/vi/PRJrya1ZMjk/hqdefault.jpg',
     },
     {
       videoId: 'knW7-x7Y7RE',
@@ -148,8 +159,87 @@ const CURATED_CATALOG: Record<string, YouTubeSong[]> = {
   ],
 };
 
-// Simple in-memory search cache (15 min TTL)
+// Simple in-memory search, SponsorBlock & asset caches
 const searchCache = new Map<string, { expiresAt: number; items: YouTubeSong[] }>();
+const sponsorBlockCache = new Map<string, { expiresAt: number; segments: SponsorBlockSegment[] }>();
+const assetCache = new Map<string, { expiresAt: number; body: string; contentType: string }>();
+
+function getRequestOrigin(req: express.Request): string {
+  const hostHeader = String(req.headers['x-forwarded-host'] || req.get('host') || `localhost:${PORT}`)
+    .split(',')[0]
+    .trim();
+  const isLocalHost =
+    hostHeader.startsWith('localhost') ||
+    hostHeader.startsWith('127.0.0.1') ||
+    hostHeader.startsWith('0.0.0.0');
+
+  let protoHeader = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (!protoHeader) {
+    const refOrigin = String(req.headers.origin || req.headers.referer || '');
+    if (refOrigin.startsWith('https://')) protoHeader = 'https';
+    else if (refOrigin.startsWith('http://')) protoHeader = 'http';
+    else protoHeader = req.protocol || (isLocalHost ? 'http' : 'https');
+  }
+  if (!isLocalHost && protoHeader === 'http') {
+    protoHeader = 'https';
+  }
+  return `${protoHeader}://${hostHeader}`;
+}
+
+async function fetchSponsorBlockSegments(videoId: string): Promise<SponsorBlockSegment[]> {
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return [];
+  const cached = sponsorBlockCache.get(videoId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.segments;
+  }
+  try {
+    const categories = encodeURIComponent(JSON.stringify(SPONSORBLOCK_CATEGORIES));
+    const sbRes = await fetch(
+      `https://sponsor.ajay.app/api/skipSegments?videoID=${videoId}&categories=${categories}`,
+      { signal: AbortSignal.timeout(4500) }
+    );
+    if (!sbRes.ok) {
+      sponsorBlockCache.set(videoId, { expiresAt: Date.now() + 10 * 60 * 1000, segments: [] });
+      return [];
+    }
+    const raw = await sbRes.json();
+    const segments = parseSponsorBlockSegments(raw);
+    sponsorBlockCache.set(videoId, { expiresAt: Date.now() + 10 * 60 * 1000, segments });
+    return segments;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchTizenTubeIframeApiAssets(origin: string): Promise<{ iframeApiJs: string; widgetApiUrl: string }> {
+  const cached = assetCache.get('iframe_api_raw');
+  let rawJs = '';
+  if (cached && cached.expiresAt > Date.now()) {
+    rawJs = cached.body;
+  } else {
+    const res = await fetch('https://www.youtube.com/iframe_api', {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to fetch iframe_api: ${res.status}`);
+    }
+    rawJs = await res.text();
+    assetCache.set('iframe_api_raw', {
+      expiresAt: Date.now() + 30 * 60 * 1000,
+      body: rawJs,
+      contentType: 'application/javascript; charset=utf-8',
+    });
+  }
+
+  const widgetApiUrl =
+    extractWidgetApiUrl(rawJs) || 'https://www.youtube.com/s/player/www-widgetapi.js';
+  const rewritten = patchIframeApiScript(rawJs, origin);
+  return { iframeApiJs: rewritten, widgetApiUrl };
+}
 
 function extractYoutubeVideoId(input: string): string | null {
   const trimmed = input.trim();
@@ -413,6 +503,8 @@ function getOrCreateRoom(rawCode?: string): RoomState {
       remotes: [],
       seekRequest: null,
       replaySeq: 0,
+      sponsorSegments: [],
+      sponsorBlockEnabled: true,
     };
     rooms.set(code, room);
   }
@@ -464,6 +556,22 @@ function broadcastToRole(roomCode: string, targetRole: ClientRole | 'all', msg: 
   }
 }
 
+function syncRoomSponsorSegments(room: RoomState) {
+  const song = room.currentSong;
+  if (!song) {
+    room.sponsorSegments = [];
+    return;
+  }
+  const targetSongId = song.id;
+  const targetVideoId = song.videoId;
+  fetchSponsorBlockSegments(targetVideoId).then((segments) => {
+    const latest = rooms.get(room.roomCode);
+    if (!latest || latest.currentSong?.id !== targetSongId) return;
+    latest.sponsorSegments = segments;
+    broadcastRoomState(room.roomCode);
+  });
+}
+
 function advanceQueue(room: RoomState) {
   if (room.queue.length > 0) {
     const nextSong = room.queue.shift()!;
@@ -472,26 +580,259 @@ function advanceQueue(room: RoomState) {
     room.currentTime = 0;
     room.duration = 0;
     room.seekRequest = null;
+    room.sponsorSegments = [];
+    syncRoomSponsorSegments(room);
   } else {
     room.currentSong = null;
     room.playbackState = 'idle';
     room.currentTime = 0;
     room.duration = 0;
     room.seekRequest = null;
+    room.sponsorSegments = [];
   }
 }
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', true);
+
+  // Block ad & tracking endpoints immediately before any parsing or upstream forwarding
+  app.all(['/pagead/*', '/pcs/*', '/ptracking*', '/api/stats/ads*', '/api/stats/atr*', '/get_midroll_info*'], (_req, res) => {
+    res.status(200).json({ blocked: true, source: 'tizentube' });
+  });
+
+  app.all(['/api/stats/*', '/generate_204', '/embed/establish_zw'], (_req, res) => {
+    res.status(204).end();
+  });
+
+  // InnerTube proxy with raw body forwarding (strips ads, suggestions & cover thumbnails before UI renders)
+  app.use('/youtubei', express.raw({ type: '*/*', limit: '2mb' }));
+  app.all('/youtubei/*', async (req, res) => {
+    if (isBlockedAdOrTrackingUrl(req.originalUrl)) {
+      return res.status(200).json({});
+    }
+    try {
+      const upstreamUrl = `https://www.youtube.com${req.originalUrl}`;
+      const passthroughHeaders: Record<string, string> = {
+        'User-Agent': String(
+          req.headers['user-agent'] ||
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+        ),
+        Referer: 'https://www.youtube.com/',
+        Origin: 'https://www.youtube.com',
+      };
+      const forwardKeys = [
+        'content-type',
+        'content-encoding',
+        'accept',
+        'accept-language',
+        'x-youtube-client-name',
+        'x-youtube-client-version',
+        'x-youtube-bootstrap-logged-in',
+        'x-goog-visitor-id',
+        'x-goog-authuser',
+      ];
+      for (const key of forwardKeys) {
+        const val = req.headers[key];
+        if (typeof val === 'string' && val.length > 0) {
+          passthroughHeaders[key] = val;
+        }
+      }
+
+      const rawBody = Buffer.isBuffer(req.body) && req.body.length > 0 ? new Uint8Array(req.body) : undefined;
+      const upstreamRes = await fetch(upstreamUrl, {
+        method: req.method,
+        headers: passthroughHeaders,
+        body: req.method !== 'GET' && req.method !== 'HEAD' ? rawBody : undefined,
+        signal: AbortSignal.timeout(10000),
+      });
+
+      const contentType = upstreamRes.headers.get('content-type') || 'application/json; charset=utf-8';
+      const text = await upstreamRes.text();
+
+      if (contentType.includes('application/json')) {
+        try {
+          const parsed = JSON.parse(text);
+          const cleaned = stripYouTubeAdAndSuggestionPayloads(parsed);
+          res.status(upstreamRes.status).type('application/json').send(JSON.stringify(cleaned));
+          return;
+        } catch {
+          // fall through
+        }
+      }
+
+      res.status(upstreamRes.status).type(contentType).send(text);
+    } catch (err) {
+      console.warn('InnerTube proxy fallback:', err instanceof Error ? err.message : err);
+      res.status(502).json({ error: 'Upstream proxy unavailable' });
+    }
+  });
+
   app.use(express.json());
+
+  // Patched IFrame API & Widget API (same-origin player binding)
+  app.get('/api/tizentube/iframe_api', async (req, res) => {
+    try {
+      const origin = getRequestOrigin(req);
+      const { iframeApiJs } = await fetchTizenTubeIframeApiAssets(origin);
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('application/javascript; charset=utf-8').send(iframeApiJs);
+    } catch (err) {
+      console.error('iframe_api error:', err);
+      res.status(502).type('application/javascript').send('// iframe_api unavailable');
+    }
+  });
+
+  app.get('/api/tizentube/widgetapi.js', async (req, res) => {
+    try {
+      const origin = getRequestOrigin(req);
+      const cached = assetCache.get('widgetapi_raw');
+      let rawWidgetJs = '';
+      if (cached && cached.expiresAt > Date.now()) {
+        rawWidgetJs = cached.body;
+      } else {
+        const { widgetApiUrl } = await fetchTizenTubeIframeApiAssets(origin);
+        const wRes = await fetch(widgetApiUrl, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!wRes.ok) {
+          throw new Error(`widgetapi status ${wRes.status}`);
+        }
+        rawWidgetJs = await wRes.text();
+        assetCache.set('widgetapi_raw', {
+          expiresAt: Date.now() + 30 * 60 * 1000,
+          body: rawWidgetJs,
+          contentType: 'application/javascript; charset=utf-8',
+        });
+      }
+      const patched = patchWidgetApiScript(rawWidgetJs, origin);
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('application/javascript; charset=utf-8').send(patched);
+    } catch (err) {
+      console.error('widgetapi error:', err);
+      res.status(502).type('application/javascript').send('// widgetapi unavailable');
+    }
+  });
+
+  // SponsorBlock API endpoint
+  app.get('/api/tizentube/sponsorblock/:videoId', async (req, res) => {
+    const videoId = String(req.params.videoId || '').trim();
+    const segments = await fetchSponsorBlockSegments(videoId);
+    res.json({ videoId, segments });
+  });
+
+  // Same-origin player embed proxy (pre-paint CSS + DOM interception + inline cover/ad stripping)
+  app.get('/embed/:videoId', async (req, res) => {
+    const videoId = String(req.params.videoId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+      return res.status(400).send('Invalid videoId');
+    }
+    try {
+      const origin = getRequestOrigin(req);
+      const qIdx = req.originalUrl.indexOf('?');
+      const qs = qIdx >= 0 ? req.originalUrl.slice(qIdx) : '?enablejsapi=1&autoplay=1';
+      const forigin = typeof req.query.forigin === 'string' ? req.query.forigin : '';
+      const qOrigin = typeof req.query.origin === 'string' ? req.query.origin : '';
+      const referer = forigin || qOrigin || `${origin}/`;
+
+      const upstreamRes = await fetch(`https://www.youtube.com/embed/${videoId}${qs}`, {
+        headers: {
+          'User-Agent': String(
+            req.headers['user-agent'] ||
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+          ),
+          'Accept-Language': String(req.headers['accept-language'] || 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7'),
+          Referer: referer,
+        },
+        signal: AbortSignal.timeout(9000),
+      });
+
+      const html = await upstreamRes.text();
+      const injectedHtml = injectTizenTubeIntoEmbedHtml(html, origin);
+      res.removeHeader('X-Frame-Options');
+      res.removeHeader('Content-Security-Policy');
+      res.status(upstreamRes.status).type('text/html; charset=utf-8').send(injectedHtml);
+    } catch (err) {
+      console.error('Embed proxy error:', err);
+      res.status(502).send('Cannot load player');
+    }
+  });
+
+  // Same-origin proxy for static player scripts & stylesheets (/s/*, /yts/*)
+  app.get(['/s/*', '/yts/*'], async (req, res) => {
+    try {
+      const origin = getRequestOrigin(req);
+      const cacheKey = `${origin}::${req.originalUrl}`;
+      const cached = assetCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.type(cached.contentType).send(cached.body);
+        return;
+      }
+
+      const upstreamRes = await fetch(`https://www.youtube.com${req.originalUrl}`, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+
+      const contentType = upstreamRes.headers.get('content-type') || 'application/javascript; charset=utf-8';
+      const isTextAsset =
+        contentType.includes('javascript') ||
+        contentType.includes('text/') ||
+        contentType.includes('json') ||
+        req.path.endsWith('.js') ||
+        req.path.endsWith('.css');
+
+      if (!isTextAsset) {
+        const buf = Buffer.from(await upstreamRes.arrayBuffer());
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.status(upstreamRes.status).type(contentType).send(buf);
+        return;
+      }
+
+      let body = await upstreamRes.text();
+
+      if (contentType.includes('javascript') || req.path.endsWith('.js')) {
+        body = body.replace(/https:\/\/www\.youtube\.com\/youtubei\//g, `${origin}/youtubei/`);
+        body = body.replace(
+          /https:\\\/\\\/www\.youtube\.com\\\/youtubei\\\//g,
+          `${origin.replace(/\//g, '\\/')}\\/youtubei\\/`
+        );
+        body = body.replace(/https:\/\/www\.youtube\.com\/api\/stats\//g, `${origin}/api/stats/`);
+        body = body.replace(
+          /https:\\\/\\\/www\.youtube\.com\\\/api\\\/stats\\\//g,
+          `${origin.replace(/\//g, '\\/')}\\/api\\/stats\\/`
+        );
+      }
+
+      assetCache.set(cacheKey, {
+        expiresAt: Date.now() + 30 * 60 * 1000,
+        body,
+        contentType,
+      });
+
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.status(upstreamRes.status).type(contentType).send(body);
+    } catch (err) {
+      console.warn('Player asset proxy error:', err instanceof Error ? err.message : err);
+      res.status(502).send('');
+    }
+  });
 
   // Health check
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: rooms.size });
   });
 
-  // Live YouTube Search API
-  app.get('/api/youtube/search', async (req, res) => {
+  // Live Search API
+  const handleSearch = async (req: express.Request, res: express.Response) => {
     const q = String(req.query.q || '').trim();
     const karaokeOnly = req.query.karaokeOnly !== 'false';
     if (!q) {
@@ -504,10 +845,12 @@ async function startServer() {
       console.error('Search error:', err);
       return res.status(500).json({ error: 'Không thể tìm kiếm bài hát trên YouTube lúc này.' });
     }
-  });
+  };
+  app.get('/api/youtube/search', handleSearch);
+  app.get('/api/tizentube/search', handleSearch);
 
-  // Category Catalog API (fetches real live YouTube karaoke results per Vietnamese genre)
-  app.get('/api/youtube/catalog', async (req, res) => {
+  // Category Catalog API
+  const handleCatalog = async (req: express.Request, res: express.Response) => {
     const category = String(req.query.category || 'trending');
     const queryMap: Record<string, string> = {
       trending: 'karaoke nhạc trẻ việt nam hot nhất hiện nay beat chuẩn',
@@ -524,7 +867,9 @@ async function startServer() {
       const fallback = CURATED_CATALOG[category] || CURATED_CATALOG.trending;
       return res.json({ category, items: fallback });
     }
-  });
+  };
+  app.get('/api/youtube/catalog', handleCatalog);
+  app.get('/api/tizentube/catalog', handleCatalog);
 
   // Room state REST helper
   app.get('/api/rooms/:code', (req, res) => {
@@ -593,6 +938,8 @@ async function startServer() {
             room.currentTime = 0;
             room.duration = 0;
             room.seekRequest = null;
+            room.sponsorSegments = [];
+            syncRoomSponsorSegments(room);
           } else if (msg.priority) {
             room.queue.unshift(newItem);
           } else {
@@ -614,6 +961,8 @@ async function startServer() {
           room.currentTime = 0;
           room.duration = 0;
           room.seekRequest = null;
+          room.sponsorSegments = [];
+          syncRoomSponsorSegments(room);
           broadcastRoomState(room.roomCode);
           break;
         }
@@ -668,6 +1017,8 @@ async function startServer() {
             if (room.volume > 0 && room.isMuted) room.isMuted = false;
           } else if (command === 'mute') {
             room.isMuted = typeof value === 'boolean' ? value : !room.isMuted;
+          } else if (command === 'sponsorblock') {
+            room.sponsorBlockEnabled = typeof value === 'boolean' ? value : !room.sponsorBlockEnabled;
           }
           broadcastRoomState(room.roomCode);
           break;

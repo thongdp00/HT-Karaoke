@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Play, SkipForward, Volume2 } from 'lucide-react';
+import { Play } from 'lucide-react';
 import type { PlaybackStatus } from '../types/karaoke';
 
 interface YTPlayer {
@@ -76,8 +76,8 @@ function loadYouTubeIframeAPI(): Promise<void> {
 
 function applyIframePermissions(iframe: HTMLIFrameElement | null | undefined) {
   if (!iframe) return;
+  iframe.removeAttribute('allowfullscreen');
   iframe.setAttribute('allow', 'autoplay; encrypted-media; fullscreen');
-  iframe.setAttribute('allowfullscreen', '');
 }
 
 function disableYouTubeCaptions(player: YTPlayer | null | undefined) {
@@ -130,17 +130,20 @@ export function YouTubeStagePlayer({
   const readyRef = useRef(false);
   const lastSongIdRef = useRef<string>(songId || videoId);
   const lastVideoIdRef = useRef<string>('');
+  const latestVideoIdRef = useRef<string>(videoId);
+  const latestSongIdRef = useRef<string>(songId || videoId);
   const lastSeekSeqRef = useRef<number>(0);
   const lastReplaySeqRef = useRef<number>(replaySeq);
   const endedTriggeredRef = useRef<boolean>(false);
   const lastProgressEmitRef = useRef<number>(0);
+  const stuckPlayTicksRef = useRef<number>(0);
   const endingResetTimerRef = useRef<number | null>(null);
 
   const initialInteracted =
     hasUserInteracted ||
     (typeof navigator !== 'undefined' && Boolean(navigator.userActivation?.hasBeenActive));
   const hasInteractedRef = useRef<boolean>(initialInteracted);
-  const [needsInteraction, setNeedsInteraction] = useState<boolean>(false);
+  const policyMutedRef = useRef<boolean>(false);
   const [isEndingCover, setIsEndingCover] = useState<boolean>(false);
 
   const playbackStateRef = useRef(playbackState);
@@ -151,6 +154,8 @@ export function YouTubeStagePlayer({
   const onPlaybackErrorRef = useRef(onPlaybackError);
   const onUserInteractRef = useRef(onUserInteract);
 
+  latestVideoIdRef.current = videoId;
+  latestSongIdRef.current = songId || videoId;
   playbackStateRef.current = playbackState;
   volumeRef.current = volume;
   isMutedRef.current = isMuted;
@@ -167,7 +172,7 @@ export function YouTubeStagePlayer({
 
   const unlockTvAudioAndPlay = useCallback((playerOverride?: YTPlayer, forceUnmute = false) => {
     hasInteractedRef.current = true;
-    setNeedsInteraction(false);
+    policyMutedRef.current = false;
     onUserInteractRef.current?.();
 
     const target = playerOverride ?? playerRef.current ?? window.ytPlayer;
@@ -202,17 +207,18 @@ export function YouTubeStagePlayer({
       containerRef.current.innerHTML = '';
       containerRef.current.appendChild(mountEl);
 
-      lastVideoIdRef.current = videoId;
-      lastSongIdRef.current = songId || videoId;
+      const initialVid = latestVideoIdRef.current;
+      lastVideoIdRef.current = initialVid;
+      lastSongIdRef.current = latestSongIdRef.current;
 
       const player = new window.YT.Player(mountEl, {
-        videoId,
+        videoId: initialVid,
         host: 'https://www.youtube.com',
         width: '100%',
         height: '100%',
         playerVars: {
           autoplay: 1,
-          mute: hasInteractedRef.current ? 0 : 1,
+          mute: hasInteractedRef.current && !isMutedRef.current ? 0 : 1,
           controls: 0,
           rel: 0,
           modestbranding: 1,
@@ -228,6 +234,7 @@ export function YouTubeStagePlayer({
           onReady: (e) => {
             if (!mounted) return;
             readyRef.current = true;
+            stuckPlayTicksRef.current = 0;
             applyIframePermissions(
               e.target.getIframe?.() ?? containerRef.current?.querySelector('iframe')
             );
@@ -235,15 +242,14 @@ export function YouTubeStagePlayer({
 
             e.target.setVolume(volumeRef.current);
 
+            if (playbackStateRef.current === 'playing') {
+              e.target.playVideo();
+            }
+
             if (isMutedRef.current) {
               e.target.mute();
             } else {
-              // Attempt unmuted playback (succeeds immediately in Android TV WebView when mediaPlaybackRequiresUserGesture = false)
               e.target.unMute();
-            }
-
-            if (playbackStateRef.current === 'playing') {
-              e.target.playVideo();
             }
 
             const verifyAutoplay = (attempt = 0) => {
@@ -253,30 +259,32 @@ export function YouTubeStagePlayer({
                 const playerMuted =
                   typeof e.target.isMuted === 'function' ? e.target.isMuted() : false;
 
-                if (state === 1 && (isMutedRef.current || !playerMuted)) {
-                  hasInteractedRef.current = true;
-                  setNeedsInteraction(false);
+                if (state === 1) {
+                  if (isMutedRef.current || !playerMuted) {
+                    hasInteractedRef.current = true;
+                    policyMutedRef.current = false;
+                  }
                   disableYouTubeCaptions(e.target);
                   return;
                 }
 
                 if (state === 3 && attempt < 2) {
-                  verifyTimer = window.setTimeout(() => verifyAutoplay(attempt + 1), 800);
+                  verifyTimer = window.setTimeout(() => verifyAutoplay(attempt + 1), 700);
                   return;
                 }
 
-                // Browser blocked unmuted autoplay: fall back to muted autoplay so video runs immediately & show unlock prompt
-                if (!hasInteractedRef.current) {
+                // Fallback cleanly to muted playback without showing any overlay if autoplay policy blocked unmuted playback
+                if (!isMutedRef.current) {
+                  policyMutedRef.current = true;
                   e.target.mute();
-                  e.target.playVideo();
-                  setNeedsInteraction(true);
                 }
+                e.target.playVideo();
               } catch {
                 // ignore
               }
             };
 
-            verifyTimer = window.setTimeout(() => verifyAutoplay(0), 850);
+            verifyTimer = window.setTimeout(() => verifyAutoplay(0), 650);
           },
           onApiChange: (e) => {
             if (!mounted) return;
@@ -286,6 +294,7 @@ export function YouTubeStagePlayer({
             if (!mounted) return;
             const endedState = window.YT?.PlayerState?.ENDED ?? 0;
             if (e.data === 1 || e.data === 3) {
+              stuckPlayTicksRef.current = 0;
               disableYouTubeCaptions(e.target);
             }
             if (e.data === 1) {
@@ -296,8 +305,11 @@ export function YouTubeStagePlayer({
                 }
                 setIsEndingCover(false);
               }
-              if (hasInteractedRef.current) {
-                setNeedsInteraction(false);
+            } else if ((e.data === 2 || e.data === 5) && playbackStateRef.current === 'playing' && !endedTriggeredRef.current) {
+              if (!hasInteractedRef.current && !isMutedRef.current) {
+                policyMutedRef.current = true;
+                e.target.mute();
+                e.target.playVideo();
               }
             } else if (e.data === endedState) {
               if (!endedTriggeredRef.current) {
@@ -336,6 +348,22 @@ export function YouTubeStagePlayer({
           const st = playerRef.current.getPlayerState();
           const mappedStatus: PlaybackStatus | undefined =
             st === 1 ? 'playing' : st === 2 ? 'paused' : undefined;
+
+          if (playbackStateRef.current === 'playing' && !endedTriggeredRef.current && (st === -1 || st === 2 || st === 5)) {
+            stuckPlayTicksRef.current += 1;
+            if (stuckPlayTicksRef.current === 3) {
+              playerRef.current.playVideo();
+            } else if (stuckPlayTicksRef.current >= 5) {
+              stuckPlayTicksRef.current = 0;
+              if (!isMutedRef.current) {
+                policyMutedRef.current = true;
+                playerRef.current.mute();
+              }
+              playerRef.current.playVideo();
+            }
+          } else {
+            stuckPlayTicksRef.current = 0;
+          }
 
           // Intercept right before YouTube reveals its end-screen suggestion grid
           if (st === 1 && dur > 8 && cur >= dur - 1.2) {
@@ -424,13 +452,10 @@ export function YouTubeStagePlayer({
       }
 
       disableYouTubeCaptions(playerRef.current);
-      if (hasInteractedRef.current) {
-        setNeedsInteraction(false);
-        if (!isMutedRef.current) {
-          playerRef.current.unMute();
-        }
-      } else {
+      if (isMutedRef.current || policyMutedRef.current) {
         playerRef.current.mute();
+      } else {
+        playerRef.current.unMute();
       }
     }
   }, [songId, videoId]);
@@ -450,12 +475,12 @@ export function YouTubeStagePlayer({
     }
   }, [playbackState]);
 
-  // Sync volume & mute (keep muted until user interacts so browser autoplay is not interrupted)
+  // Sync volume & mute
   useEffect(() => {
     if (!readyRef.current || !playerRef.current) return;
     try {
       playerRef.current.setVolume(volume);
-      if (isMuted || !hasInteractedRef.current) {
+      if (isMuted || policyMutedRef.current) {
         playerRef.current.mute();
       } else {
         playerRef.current.unMute();
@@ -498,10 +523,6 @@ export function YouTubeStagePlayer({
     }
   }, [replaySeq]);
 
-  const handleManualUnlock = () => {
-    unlockTvAudioAndPlay(undefined, true);
-  };
-
   return (
     <div className="relative w-full h-full bg-black overflow-hidden">
       {/* pointer-events-none prevents hover/click from exposing YouTube's title bar, Watch on YouTube, or Video khác */}
@@ -510,68 +531,33 @@ export function YouTubeStagePlayer({
         className="absolute inset-0 w-full h-full pointer-events-none select-none [&>iframe]:absolute [&>iframe]:inset-0 [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:block [&>iframe]:border-0"
       />
 
-      {/* Mask top-right share/watch-later corner & bottom-right YouTube logo watermark */}
-      <div className="pointer-events-none absolute top-0 right-0 w-52 h-16 bg-gradient-to-bl from-black via-black/85 to-transparent z-10" />
-      <div className="pointer-events-none absolute bottom-0 right-0 w-44 h-14 bg-gradient-to-tl from-black via-black/95 to-transparent z-10" />
-
-      {/* End-of-song transition curtain: completely blocks YouTube end-screen suggestion grid */}
-      {isEndingCover && !needsInteraction && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#090A0F] p-6 text-center space-y-2">
-          <div className="text-sm font-medium text-amber-400">Đang chuyển bài hát...</div>
-        </div>
-      )}
-
-      {/* Custom Pause Cover: completely hides YouTube's built-in "Video khác" paused shelf */}
-      {playbackState === 'paused' && !isEndingCover && !needsInteraction && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#090A0F]/88 backdrop-blur-md p-6 text-center space-y-5">
-          <div className="text-xs font-medium text-amber-400">Đang tạm dừng</div>
-          {songTitle && (
-            <h3 className="font-display text-2xl lg:text-3xl font-bold text-white max-w-2xl line-clamp-2">
-              {songTitle}
-            </h3>
-          )}
-          <div className="flex items-center gap-3 pt-1">
-            {onResume && (
-              <button
-                type="button"
-                onClick={onResume}
-                className="tv-focusable inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-amber-500 text-slate-950 font-semibold text-sm hover:bg-amber-400 transition-colors cursor-pointer"
-              >
-                <Play className="w-4 h-4" />
-                <span>Tiếp tục phát</span>
-              </button>
-            )}
-            {onNext && (
-              <button
-                type="button"
-                onClick={onNext}
-                className="tv-focusable inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-white/15 bg-white/5 text-white font-medium text-sm hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                <SkipForward className="w-4 h-4" />
-                <span>Qua bài</span>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {needsInteraction && (
+      {/* End-of-song pure black transition curtain: blocks YouTube end-screen suggestion grid */}
+      {isEndingCover && (
         <div
-          id="tv-audio-overlay"
-          onClick={handleManualUnlock}
-          className="tv-audio-overlay absolute inset-0 z-30 flex items-center justify-center bg-black/35 backdrop-blur-[2px] p-6 cursor-pointer"
+          data-testid="player-end-curtain"
+          className="absolute inset-0 z-20 bg-black"
+        />
+      )}
+
+      {/* Minimal Pause Cover: hides YouTube's built-in "Video khác" paused shelf without showing extra text */}
+      {playbackState === 'paused' && !isEndingCover && (
+        <div
+          onClick={onResume}
+          className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 cursor-pointer"
         >
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleManualUnlock();
-            }}
-            className="tv-focusable flex flex-col sm:flex-row items-center gap-3 px-7 py-4 rounded-xl bg-amber-500 text-slate-950 font-semibold text-base sm:text-lg shadow-2xl hover:bg-amber-400 transition-colors cursor-pointer text-center"
-          >
-            <Volume2 className="w-6 h-6 shrink-0" />
-            <span>Nhấn để phát nhạc &amp; bật âm thanh TV (hoặc bấm phím Remote)</span>
-          </button>
+          {onResume && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onResume();
+              }}
+              aria-label="Tiếp tục phát"
+              className="tv-focusable inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-500 text-slate-950 hover:bg-amber-400 transition-colors cursor-pointer shadow-2xl"
+            >
+              <Play className="w-7 h-7 fill-current ml-0.5" />
+            </button>
+          )}
         </div>
       )}
     </div>
