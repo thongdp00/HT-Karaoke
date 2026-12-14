@@ -10,6 +10,7 @@ import {
   Mic,
   MicOff,
   Music2,
+  PartyPopper,
   Pause,
   Play,
   Plus,
@@ -17,6 +18,7 @@ import {
   Rewind,
   RotateCcw,
   Search,
+  Send,
   SkipForward,
   Sliders,
   Sparkles,
@@ -26,7 +28,8 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useRoomSocket } from '../hooks/useRoomSocket';
-import type { CheerEvent, YouTubeSong } from '../types/karaoke';
+import type { BannerTheme, CheerEvent, YouTubeSong } from '../types/karaoke';
+import { BANNER_PRESETS, sanitizeBannerText } from '../utils/cheers';
 import { getSponsorCategoryMeta } from '../utils/youtubeEmbedProxy';
 import { SponsorTimelineOverlay } from './SponsorTimelineOverlay';
 
@@ -110,6 +113,7 @@ export function MobileRemoteView({
   const [scrubTime, setScrubTime] = useState(0);
   const seekPreviewTimerRef = useRef<number | null>(null);
   const [seekPreviewTime, setSeekPreviewTime] = useState<number | null>(null);
+  const [customBannerText, setCustomBannerText] = useState('');
 
   const { roomState, connected, sendMessage } = useRoomSocket({
     roomCode,
@@ -133,6 +137,31 @@ export function MobileRemoteView({
       toastTimerRef.current = null;
     }, 2600);
   }, []);
+
+  const sendStageBanner = useCallback(
+    (theme: BannerTheme, rawText: string) => {
+      const cleanText = sanitizeBannerText(rawText);
+      if (!cleanText) {
+        showToast('Vui lòng nhập nội dung banner chúc mừng.');
+        return false;
+      }
+      sendMessage({
+        type: 'stage:banner',
+        theme,
+        text: cleanText,
+        sender: singerName.trim() || 'Khách',
+      });
+      if (!connected) {
+        showToast('Đang gửi banner (đang kết nối lại)...');
+      } else if (roomState && !roomState.tvConnected) {
+        showToast(`Đã gửi banner (TV chưa mở phòng ${roomCode})`);
+      } else {
+        showToast('Đã gửi banner chúc mừng lên TV');
+      }
+      return true;
+    },
+    [connected, roomCode, roomState, sendMessage, showToast, singerName]
+  );
 
   // Load initial YouTube catalog
   useEffect(() => {
@@ -890,6 +919,64 @@ export function MobileRemoteView({
                   className="w-full h-11 px-3 rounded-xl bg-[#090A0F] border border-white/15 text-sm text-white"
                 />
               </div>
+            </div>
+
+            {/* Celebration Banners to TV */}
+            <div className="md:col-span-2 bg-[#131620] border border-white/[0.08] rounded-2xl p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                    <PartyPopper className="w-5 h-5 text-amber-400 shrink-0" />
+                    <span>Banner chúc mừng lên TV</span>
+                  </h2>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Chọn mẫu có sẵn hoặc tự viết lời chúc để hiển thị nổi bật trên màn hình TV.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {BANNER_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => sendStageBanner(preset.theme, preset.text)}
+                    className="min-h-[48px] px-3.5 py-2.5 rounded-xl border border-amber-500/25 bg-gradient-to-r from-amber-500/10 to-rose-500/10 hover:from-amber-500/20 hover:to-rose-500/20 text-left flex items-center gap-3 cursor-pointer active:scale-[0.98] transition-all"
+                  >
+                    <span className="text-xl leading-none shrink-0">{preset.emoji}</span>
+                    <span className="text-xs sm:text-sm font-medium text-white leading-snug">
+                      {preset.text}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (sendStageBanner('custom', customBannerText)) {
+                    setCustomBannerText('');
+                  }
+                }}
+                className="flex gap-2 pt-1"
+              >
+                <input
+                  type="text"
+                  value={customBannerText}
+                  onChange={(e) => setCustomBannerText(e.target.value)}
+                  maxLength={120}
+                  placeholder="Nhập lời chúc hoặc thông báo tùy ý gửi lên TV..."
+                  aria-label="Nội dung banner tùy chọn"
+                  className="flex-1 h-11 px-3.5 rounded-xl bg-[#090A0F] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 outline-none"
+                />
+                <button
+                  type="submit"
+                  className="h-11 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 active:scale-95 transition-transform"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Gửi banner</span>
+                </button>
+              </form>
             </div>
           </div>
         )}

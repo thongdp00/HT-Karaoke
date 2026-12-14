@@ -26,6 +26,16 @@ export interface CheerEvent {
   timestamp: number;
 }
 
+export type BannerTheme = 'birthday' | 'new_year' | 'celebration' | 'love' | 'custom';
+
+export interface BannerEvent {
+  id: string;
+  theme: BannerTheme;
+  text: string;
+  sender: string;
+  timestamp: number;
+}
+
 export type PlaybackStatus = 'idle' | 'playing' | 'paused';
 
 export interface SponsorBlockSegment {
@@ -68,9 +78,11 @@ export type ClientMessage =
     }
   | { type: 'player:progress'; currentTime: number; duration: number; playbackState?: PlaybackStatus }
   | { type: 'player:ended' }
-  | { type: 'stage:cheer'; kind: CheerEvent['kind']; sender?: string };
+  | { type: 'stage:cheer'; kind: CheerEvent['kind']; sender?: string }
+  | { type: 'stage:banner'; theme: BannerTheme; text: string; sender?: string };
 
 export type ServerMessage =
   | { type: 'room:state'; state: RoomState }
   | { type: 'stage:cheer'; cheer: CheerEvent }
+  | { type: 'stage:banner'; banner: BannerEvent }
   | { type: 'error'; message: string };

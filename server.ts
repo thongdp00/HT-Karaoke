@@ -6,6 +6,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
 import type {
+  BannerEvent,
   CheerEvent,
   ClientMessage,
   ClientRole,
@@ -25,7 +26,11 @@ import {
   SPONSORBLOCK_CATEGORIES,
   stripYouTubeAdAndSuggestionPayloads,
 } from './src/utils/youtubeEmbedProxy.ts';
-import { isValidCheerKind } from './src/utils/cheers.ts';
+import {
+  isValidBannerTheme,
+  isValidCheerKind,
+  sanitizeBannerText,
+} from './src/utils/cheers.ts';
 
 dotenv.config();
 
@@ -1051,6 +1056,20 @@ async function startServer() {
             timestamp: Date.now(),
           };
           broadcastToRole(room.roomCode, 'tv', { type: 'stage:cheer', cheer });
+          break;
+        }
+
+        case 'stage:banner': {
+          const cleanText = sanitizeBannerText(msg.text);
+          if (!cleanText) break;
+          const banner: BannerEvent = {
+            id: `bn_${Date.now()}_${++cheerSeq}`,
+            theme: isValidBannerTheme(msg.theme) ? msg.theme : 'custom',
+            text: cleanText,
+            sender: (msg.sender || clientMeta.name || 'Khách').trim() || 'Khách',
+            timestamp: Date.now(),
+          };
+          broadcastToRole(room.roomCode, 'tv', { type: 'stage:banner', banner });
           break;
         }
       }

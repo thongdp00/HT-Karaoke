@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  BannerEvent,
   CheerEvent,
   ClientMessage,
   ClientRole,
@@ -12,6 +13,7 @@ interface UseRoomSocketOptions {
   role: ClientRole;
   deviceName?: string;
   onCheer?: (c: CheerEvent) => void;
+  onBanner?: (b: BannerEvent) => void;
 }
 
 export function useRoomSocket({
@@ -19,6 +21,7 @@ export function useRoomSocket({
   role,
   deviceName,
   onCheer,
+  onBanner,
 }: UseRoomSocketOptions) {
   const [roomState, setRoomState] = useState<RoomState | null>(null);
   const [connected, setConnected] = useState(false);
@@ -28,10 +31,12 @@ export function useRoomSocket({
   const reconnectTimerRef = useRef<number | null>(null);
   const pendingQueueRef = useRef<ClientMessage[]>([]);
   const onCheerRef = useRef(onCheer);
+  const onBannerRef = useRef(onBanner);
   const deviceNameRef = useRef(deviceName);
   const lastJoinedDeviceNameRef = useRef(deviceName);
 
   onCheerRef.current = onCheer;
+  onBannerRef.current = onBanner;
   deviceNameRef.current = deviceName;
 
   const sendMessage = useCallback((msg: ClientMessage) => {
@@ -82,6 +87,8 @@ export function useRoomSocket({
             setRoomState(msg.state);
           } else if (msg.type === 'stage:cheer') {
             onCheerRef.current?.(msg.cheer);
+          } else if (msg.type === 'stage:banner') {
+            onBannerRef.current?.(msg.banner);
           } else if (msg.type === 'error') {
             setError(msg.message);
           }

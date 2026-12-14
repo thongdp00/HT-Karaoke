@@ -19,9 +19,14 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useRoomSocket } from '../hooks/useRoomSocket';
-import type { CheerEvent } from '../types/karaoke';
-import { playCheerSound, unlockCheerAudio } from '../utils/cheerSounds';
-import { appendCheerEvent, getCheerMeta, removeCheerEvent } from '../utils/cheers';
+import type { BannerEvent, CheerEvent } from '../types/karaoke';
+import { playBannerSound, playCheerSound, unlockCheerAudio } from '../utils/cheerSounds';
+import {
+  appendCheerEvent,
+  getBannerThemeMeta,
+  getCheerMeta,
+  removeCheerEvent,
+} from '../utils/cheers';
 import { YouTubeStagePlayer } from './YouTubeStagePlayer';
 
 interface TvStageViewProps {
@@ -49,6 +54,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
     () => typeof navigator !== 'undefined' && Boolean(navigator.userActivation?.hasBeenActive)
   );
   const [cheers, setCheers] = useState<CheerEvent[]>([]);
+  const [activeBanner, setActiveBanner] = useState<BannerEvent | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
   const [seekPreviewTime, setSeekPreviewTime] = useState<number | null>(null);
@@ -60,6 +66,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
   const justUnlockedRef = useRef(false);
   const hideToolbarTimerRef = useRef<number | null>(null);
   const seekPreviewTimerRef = useRef<number | null>(null);
+  const bannerTimerRef = useRef<number | null>(null);
 
   const handleIncomingCheer = useCallback((cheer: CheerEvent) => {
     playCheerSound(cheer.kind);
@@ -69,11 +76,24 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
     }, 3400);
   }, []);
 
+  const handleIncomingBanner = useCallback((banner: BannerEvent) => {
+    playBannerSound(banner.theme);
+    setActiveBanner(banner);
+    if (bannerTimerRef.current !== null) {
+      window.clearTimeout(bannerTimerRef.current);
+    }
+    bannerTimerRef.current = window.setTimeout(() => {
+      setActiveBanner((curr) => (curr?.id === banner.id ? null : curr));
+      bannerTimerRef.current = null;
+    }, 7500);
+  }, []);
+
   const { roomState, connected, sendMessage } = useRoomSocket({
     roomCode,
     role: 'tv',
     deviceName: 'Android TV Stage',
     onCheer: handleIncomingCheer,
+    onBanner: handleIncomingBanner,
   });
 
   const remoteUrl = useMemo(() => {
@@ -209,6 +229,9 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
     return () => {
       if (seekPreviewTimerRef.current !== null) {
         window.clearTimeout(seekPreviewTimerRef.current);
+      }
+      if (bannerTimerRef.current !== null) {
+        window.clearTimeout(bannerTimerRef.current);
       }
     };
   }, []);
@@ -750,6 +773,41 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
           </motion.div>
         )}
       </AnimatePresence>
+      {/* Top Celebration Banner Overlay (visible over both idle stage and active Video Player) */}
+      <div
+        data-testid="tv-banner-overlay"
+        aria-live="polite"
+        className="pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 z-[10006] w-[calc(100vw-2rem)] max-w-3xl flex justify-center"
+      >
+        <AnimatePresence mode="popLayout">
+          {activeBanner && (() => {
+            const themeMeta = getBannerThemeMeta(activeBanner.theme);
+            return (
+              <motion.div
+                key={activeBanner.id}
+                data-testid="tv-banner-item"
+                initial={{ opacity: 0, y: -20, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.2, ease: 'easeOut' } }}
+                exit={{ opacity: 0, y: -16, transition: { duration: 0.1 } }}
+                className={`w-full rounded-2xl border bg-gradient-to-r ${themeMeta.containerClass} px-5 py-3.5 sm:px-7 sm:py-4 flex items-center gap-4`}
+              >
+                <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-black/25 border border-white/25 flex items-center justify-center text-3xl sm:text-4xl leading-none shrink-0 shadow-inner">
+                  {themeMeta.emoji}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className={`text-[11px] sm:text-xs font-semibold uppercase tracking-wider ${themeMeta.accentTextClass}`}>
+                    {themeMeta.badge} · Từ {activeBanner.sender}
+                  </div>
+                  <div className="font-display text-lg sm:text-2xl lg:text-3xl font-bold text-white leading-snug drop-shadow-sm">
+                    {activeBanner.text}
+                  </div>
+                </div>
+              </motion.div>
+            );
+          })()}
+        </AnimatePresence>
+      </div>
+
       {/* Floating Remote Cheers Overlay (visible over both idle stage and active Video Player) */}
       <div
         data-testid="tv-cheers-overlay"

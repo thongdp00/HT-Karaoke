@@ -1,4 +1,4 @@
-import type { CheerEvent } from '../types/karaoke';
+import type { BannerTheme, CheerEvent } from '../types/karaoke';
 
 let sharedAudioCtx: AudioContext | null = null;
 
@@ -154,4 +154,40 @@ export function playCheerSound(kind: CheerEvent['kind']) {
   }
 
   dispatchCheerSound(ctx, kind);
+}
+
+function dispatchBannerSound(ctx: AudioContext, theme: BannerTheme) {
+  if (theme === 'birthday') {
+    // Festive celebratory birthday-style chime (C5-C5-D5-C5-F5-E5)
+    const notes = [
+      { f: 523.25, t: 0, d: 0.16 },
+      { f: 523.25, t: 0.18, d: 0.16 },
+      { f: 587.33, t: 0.36, d: 0.24 },
+      { f: 523.25, t: 0.62, d: 0.24 },
+      { f: 698.46, t: 0.88, d: 0.26 },
+      { f: 659.25, t: 1.16, d: 0.48 },
+    ];
+    notes.forEach((n) => playTone(ctx, n.f, n.t, n.d, 'triangle', 0.15));
+    return;
+  }
+
+  // Bright celebratory fanfare chord arpeggio for New Year / Party / Custom banners
+  [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, idx) => {
+    playTone(ctx, f, idx * 0.08, 0.42, 'triangle', 0.14);
+  });
+}
+
+export function playBannerSound(theme: BannerTheme) {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+
+  if (ctx.state === 'suspended') {
+    ctx
+      .resume()
+      .then(() => dispatchBannerSound(ctx, theme))
+      .catch(() => {});
+    return;
+  }
+
+  dispatchBannerSound(ctx, theme);
 }
