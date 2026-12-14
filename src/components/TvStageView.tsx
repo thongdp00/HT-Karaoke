@@ -20,7 +20,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useRoomSocket } from '../hooks/useRoomSocket';
 import type { CheerEvent } from '../types/karaoke';
-import { playCheerSound } from '../utils/cheerSounds';
+import { playCheerSound, unlockCheerAudio } from '../utils/cheerSounds';
+import { appendCheerEvent, getCheerMeta, removeCheerEvent } from '../utils/cheers';
 import { YouTubeStagePlayer } from './YouTubeStagePlayer';
 
 interface TvStageViewProps {
@@ -28,17 +29,6 @@ interface TvStageViewProps {
 }
 
 const LOGO_URL = '/assets/aistudio/HT_Karaoke_fa08a42c.webp';
-
-const CHEER_DISPLAY: Record<CheerEvent['kind'], { emoji: string; label: string }> = {
-  applause: { emoji: '👏', label: 'Vỗ tay' },
-  cheer: { emoji: '📣', label: 'Cổ vũ' },
-  laugh: { emoji: '😂', label: 'Haha!' },
-  awesome: { emoji: '🌟', label: 'Quá đỉnh!' },
-  fire: { emoji: '🔥', label: 'Quá cháy!' },
-  dj_horn: { emoji: '📯', label: 'Còi DJ!' },
-  heart: { emoji: '❤️', label: 'Tuyệt vời!' },
-  encore: { emoji: '🎤', label: 'Hát thêm bài nữa!' },
-};
 
 function formatSeconds(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return '0:00';
@@ -73,9 +63,9 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
 
   const handleIncomingCheer = useCallback((cheer: CheerEvent) => {
     playCheerSound(cheer.kind);
-    setCheers((prev) => [...prev.slice(-5), cheer]);
+    setCheers((prev) => appendCheerEvent(prev, cheer, 6));
     window.setTimeout(() => {
-      setCheers((prev) => prev.filter((c) => c.id !== cheer.id));
+      setCheers((prev) => removeCheerEvent(prev, cheer.id));
     }, 3400);
   }, []);
 
@@ -128,6 +118,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
   // Track first user interaction globally (TV remote D-pad keydown, click, or touch)
   useEffect(() => {
     const markInteracted = () => {
+      unlockCheerAudio();
       if (!hasUserInteractedRef.current) {
         hasUserInteractedRef.current = true;
         justUnlockedRef.current = true;
@@ -446,28 +437,6 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
               </div>
             </div>
 
-            {/* Cheers on idle screen */}
-            <div className="pointer-events-none absolute bottom-8 left-6 z-20 flex flex-col items-start gap-2.5">
-              <AnimatePresence>
-                {cheers.map((c) => {
-                  const info = CHEER_DISPLAY[c.kind] || CHEER_DISPLAY.applause;
-                  return (
-                    <motion.div
-                      key={c.id}
-                      initial={{ opacity: 0, y: 24, scale: 0.9 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -20 }}
-                      className="bg-[#131620]/92 border border-amber-500/40 text-white px-5 py-2.5 rounded-2xl text-base font-semibold shadow-2xl flex items-center gap-3"
-                    >
-                      <span className="text-2xl leading-none">{info.emoji}</span>
-                      <span>
-                        <span className="text-amber-400">{c.sender}</span>: {info.label}
-                      </span>
-                    </motion.div>
-                  );
-                })}
-              </AnimatePresence>
-            </div>
           </div>
         )}
 
@@ -781,6 +750,36 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
           </motion.div>
         )}
       </AnimatePresence>
+      {/* Floating Remote Cheers Overlay (visible over both idle stage and active Video Player) */}
+      <div
+        data-testid="tv-cheers-overlay"
+        aria-live="polite"
+        className={`pointer-events-none fixed left-6 z-[10005] flex flex-col items-start gap-2.5 transition-all duration-300 ${
+          isToolbarShown ? 'bottom-20' : 'bottom-8'
+        }`}
+      >
+        <AnimatePresence>
+          {cheers.map((c) => {
+            const info = getCheerMeta(c.kind);
+            return (
+              <motion.div
+                key={c.id}
+                data-testid="tv-cheer-item"
+                initial={{ opacity: 0, y: 28, scale: 0.88 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -24, scale: 0.92 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 26 }}
+                className="bg-[#131620]/92 backdrop-blur-md border border-amber-500/45 text-white px-5 py-2.5 rounded-2xl text-base font-semibold shadow-2xl flex items-center gap-3"
+              >
+                <span className="text-2xl leading-none">{info.emoji}</span>
+                <span>
+                  <span className="text-amber-400">{c.sender}</span>: {info.label}
+                </span>
+              </motion.div>
+            );
+          })}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }

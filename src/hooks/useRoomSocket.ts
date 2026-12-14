@@ -28,8 +28,11 @@ export function useRoomSocket({
   const reconnectTimerRef = useRef<number | null>(null);
   const pendingQueueRef = useRef<ClientMessage[]>([]);
   const onCheerRef = useRef(onCheer);
+  const deviceNameRef = useRef(deviceName);
+  const lastJoinedDeviceNameRef = useRef(deviceName);
 
   onCheerRef.current = onCheer;
+  deviceNameRef.current = deviceName;
 
   const sendMessage = useCallback((msg: ClientMessage) => {
     const ws = wsRef.current;
@@ -57,12 +60,13 @@ export function useRoomSocket({
         }
         setConnected(true);
         setError(null);
+        lastJoinedDeviceNameRef.current = deviceNameRef.current;
         ws.send(
           JSON.stringify({
             type: 'room:join',
             roomCode,
             role,
-            deviceName,
+            deviceName: deviceNameRef.current,
           } satisfies ClientMessage)
         );
         while (pendingQueueRef.current.length > 0) {
@@ -111,7 +115,27 @@ export function useRoomSocket({
         wsRef.current = null;
       }
     };
-  }, [roomCode, role, deviceName]);
+  }, [roomCode, role]);
+
+  // Update device name on active socket without closing/reopening connection
+  useEffect(() => {
+    if (deviceName === lastJoinedDeviceNameRef.current) return;
+    const timer = window.setTimeout(() => {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        lastJoinedDeviceNameRef.current = deviceName;
+        ws.send(
+          JSON.stringify({
+            type: 'room:join',
+            roomCode,
+            role,
+            deviceName,
+          } satisfies ClientMessage)
+        );
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [deviceName, roomCode, role]);
 
   return { roomState, connected, error, sendMessage };
 }

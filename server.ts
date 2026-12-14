@@ -25,6 +25,7 @@ import {
   SPONSORBLOCK_CATEGORIES,
   stripYouTubeAdAndSuggestionPayloads,
 } from './src/utils/youtubeEmbedProxy.ts';
+import { isValidCheerKind } from './src/utils/cheers.ts';
 
 dotenv.config();
 
@@ -476,6 +477,7 @@ interface ClientMeta {
 
 const rooms = new Map<string, RoomState>();
 const roomClients = new Map<string, Set<ClientMeta>>();
+let cheerSeq = 0;
 
 function generateRoomCode(): string {
   const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -1041,10 +1043,11 @@ async function startServer() {
         }
 
         case 'stage:cheer': {
+          if (!isValidCheerKind(msg.kind)) break;
           const cheer: CheerEvent = {
-            id: `ch_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            id: `ch_${Date.now()}_${++cheerSeq}`,
             kind: msg.kind,
-            sender: msg.sender || clientMeta.name,
+            sender: (msg.sender || clientMeta.name || 'Khách').trim() || 'Khách',
             timestamp: Date.now(),
           };
           broadcastToRole(room.roomCode, 'tv', { type: 'stage:cheer', cheer });

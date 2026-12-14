@@ -77,10 +77,14 @@ function playApplauseBurst(ctx: AudioContext) {
   src.start();
 }
 
-export function playCheerSound(kind: CheerEvent['kind']) {
+export function unlockCheerAudio() {
   const ctx = getAudioCtx();
-  if (!ctx) return;
+  if (ctx && ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
+}
 
+function dispatchCheerSound(ctx: AudioContext, kind: CheerEvent['kind']) {
   switch (kind) {
     case 'applause':
       playApplauseBurst(ctx);
@@ -135,4 +139,19 @@ export function playCheerSound(kind: CheerEvent['kind']) {
       break;
     }
   }
+}
+
+export function playCheerSound(kind: CheerEvent['kind']) {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+
+  if (ctx.state === 'suspended') {
+    ctx
+      .resume()
+      .then(() => dispatchCheerSound(ctx, kind))
+      .catch(() => {});
+    return;
+  }
+
+  dispatchCheerSound(ctx, kind);
 }

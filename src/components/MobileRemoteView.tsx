@@ -121,9 +121,17 @@ export function MobileRemoteView({
     setRoomInput(roomCode);
   }, [roomCode]);
 
+  const toastTimerRef = useRef<number | null>(null);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 2600);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 2600);
   }, []);
 
   // Load initial YouTube catalog
@@ -850,8 +858,18 @@ export function MobileRemoteView({
                       key={kind}
                       type="button"
                       onClick={() => {
-                        sendMessage({ type: 'stage:cheer', kind, sender: singerName });
-                        showToast(`Đã gửi ${label} lên TV`);
+                        sendMessage({
+                          type: 'stage:cheer',
+                          kind,
+                          sender: singerName.trim() || 'Khách',
+                        });
+                        if (!connected) {
+                          showToast(`Đang gửi ${label} (đang kết nối lại)...`);
+                        } else if (roomState && !roomState.tvConnected) {
+                          showToast(`Đã gửi ${label} (TV chưa mở phòng ${roomCode})`);
+                        } else {
+                          showToast(`Đã gửi ${label} lên TV`);
+                        }
                       }}
                       className="min-h-[54px] px-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-medium flex flex-col items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
                     >
