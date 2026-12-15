@@ -1005,7 +1005,7 @@ async function startServer() {
             requestedBy: (msg.requestedBy || clientMeta.name || 'Khách').trim(),
             addedAt: Date.now(),
           };
-          if (!room.currentSong && room.playbackState === 'idle') {
+          if (!room.currentSong) {
             room.currentSong = newItem;
             room.playbackState = 'playing';
             room.currentTime = 0;
@@ -1098,6 +1098,7 @@ async function startServer() {
         }
 
         case 'player:progress': {
+          if (!room.currentSong) break;
           room.currentTime = msg.currentTime;
           room.duration = msg.duration;
           if (msg.playbackState) {

@@ -242,6 +242,52 @@ export function saveRemoteLastRoom(
   return sanitized;
 }
 
+export function extractRoomCodeInput(raw?: string | null): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    if (/^https?:\/\//i.test(trimmed) || trimmed.includes('room=')) {
+      const candidateUrl = /^https?:\/\//i.test(trimmed)
+        ? new URL(trimmed)
+        : new URL(trimmed.startsWith('?') ? `http://localhost/${trimmed}` : `http://localhost/?${trimmed}`);
+      const roomParam = candidateUrl.searchParams.get('room');
+      if (roomParam) {
+        return normalizeRoomCode(roomParam);
+      }
+    }
+  } catch {
+    // Fall back to direct normalization
+  }
+  return normalizeRoomCode(trimmed);
+}
+
+export interface RemoteConnectionDescriptor {
+  isTvReady: boolean;
+  label: string;
+  tone: 'connected' | 'waiting' | 'unpaired' | 'checking';
+}
+
+export function getRemoteConnectionStatus(params: {
+  roomCode: string;
+  connected: boolean;
+  roomStateCode?: string | null;
+  tvConnected?: boolean;
+  checkingLastRoom?: boolean;
+}): RemoteConnectionDescriptor {
+  const { roomCode, connected, roomStateCode, tvConnected, checkingLastRoom } = params;
+  if (!roomCode) {
+    return checkingLastRoom
+      ? { isTvReady: false, label: 'Đang kiểm tra...', tone: 'checking' }
+      : { isTvReady: false, label: 'Nhập mã TV', tone: 'unpaired' };
+  }
+  const sameRoom = !roomStateCode || roomStateCode === roomCode;
+  if (connected && sameRoom && tvConnected) {
+    return { isTvReady: true, label: `Phòng ${roomCode}`, tone: 'connected' };
+  }
+  return { isTvReady: false, label: `Chờ TV · ${roomCode}`, tone: 'waiting' };
+}
+
 export function deduplicateRemotes(remotes: ConnectedRemote[]): ConnectedRemote[] {
   const byDevice = new Map<string, ConnectedRemote>();
   for (const remote of remotes) {

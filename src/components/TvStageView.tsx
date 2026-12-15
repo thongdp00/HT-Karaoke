@@ -30,7 +30,7 @@ import {
   removeCheerEvent,
 } from '../utils/cheers';
 import { StageCheerBurst } from './StageCheerBurst';
-import { YouTubeStagePlayer } from './YouTubeStagePlayer';
+import { preloadYouTubeIframeAPI, YouTubeStagePlayer } from './YouTubeStagePlayer';
 
 interface TvStageViewProps {
   roomCode: string;
@@ -137,6 +137,11 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
     } catch {
       // Browser may block automatic fullscreen without a direct user gesture or in restricted frames
     }
+  }, []);
+
+  // Preload YouTube IFrame API on TV launch so the very first selected song starts instantaneously
+  useEffect(() => {
+    preloadYouTubeIframeAPI();
   }, []);
 
   // Track first user interaction globally (TV remote D-pad keydown, click, or touch)
@@ -381,16 +386,6 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
             />
             <span>HT Karaoke</span>
           </div>
-
-          <div className="flex items-center gap-3 text-sm font-medium shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowQrModal(true)}
-              className="tv-focusable py-1 px-2 text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Mã phòng <span data-testid="tv-room-code" className="font-mono-num text-amber-400 ml-1">{roomCode}</span>
-            </button>
-          </div>
         </header>
       )}
 
@@ -452,7 +447,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
                 <QRCodeSVG value={remoteUrl} size={196} level="M" />
               </div>
               <div>
-                <div className="text-xs text-slate-400">Mã phòng hát cố định</div>
+                <div className="text-xs text-slate-400">Mã phòng</div>
                 <div
                   data-testid="tv-idle-room-code"
                   className="font-mono-num text-4xl font-bold tracking-widest text-amber-400 mt-1"

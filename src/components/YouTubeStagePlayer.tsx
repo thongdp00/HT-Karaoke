@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play } from 'lucide-react';
 import type { PlaybackStatus } from '../types/karaoke';
-import { injectCleanPlayerCss } from '../utils/cleanEmbed';
 
 interface YTPlayer {
   playVideo: () => void;
@@ -52,80 +51,55 @@ declare global {
 }
 
 let ytApiPromise: Promise<boolean> | null = null;
-let ytUsingCleanHost = false;
 
 function loadYouTubeIframeAPI(): Promise<boolean> {
-  if (window.YT?.Player) return Promise.resolve(ytUsingCleanHost);
+  if (window.YT?.Player) return Promise.resolve(false);
   if (ytApiPromise) return ytApiPromise;
 
   ytApiPromise = new Promise<boolean>((resolve) => {
     let settled = false;
-    let fallbackTimer: number | null = null;
     const prevCallback = window.onYouTubeIframeAPIReady;
 
-    const finish = (clean: boolean) => {
+    const finish = () => {
       if (settled) return;
       settled = true;
-      if (fallbackTimer !== null) {
-        window.clearTimeout(fallbackTimer);
-        fallbackTimer = null;
-      }
-      ytUsingCleanHost = clean;
-      resolve(clean);
-    };
-
-    const loadUpstreamFallback = () => {
-      if (settled || window.YT?.Player) return;
-      ytUsingCleanHost = false;
-      const existingFallback = document.querySelector('script[src="https://www.youtube.com/iframe_api"]');
-      if (!existingFallback) {
-        const fbScript = document.createElement('script');
-        fbScript.src = 'https://www.youtube.com/iframe_api';
-        fbScript.async = true;
-        fbScript.onerror = () => finish(false);
-        document.head.appendChild(fbScript);
-      }
+      resolve(false);
     };
 
     window.onYouTubeIframeAPIReady = () => {
       prevCallback?.();
-      finish(ytUsingCleanHost);
+      finish();
     };
 
-    const cleanSrc = '/api/yt-clean/iframe_api';
-    const existingClean = document.querySelector(`script[src="${cleanSrc}"]`);
-    if (!existingClean) {
-      ytUsingCleanHost = true;
+    const ytSrc = 'https://www.youtube.com/iframe_api';
+    const existing = document.querySelector(`script[src="${ytSrc}"]`);
+    if (!existing) {
       const script = document.createElement('script');
-      script.src = cleanSrc;
+      script.src = ytSrc;
       script.async = true;
-      script.onerror = () => loadUpstreamFallback();
+      script.onerror = () => finish();
       document.head.appendChild(script);
-    } else {
-      ytUsingCleanHost = true;
     }
 
-    fallbackTimer = window.setTimeout(() => {
-      if (!window.YT?.Player) {
-        loadUpstreamFallback();
+    window.setTimeout(() => {
+      if (window.YT?.Player) {
+        finish();
       }
-    }, 6000);
+    }, 3000);
   });
 
   return ytApiPromise;
+}
+
+export function preloadYouTubeIframeAPI(): void {
+  if (typeof window === 'undefined') return;
+  void loadYouTubeIframeAPI();
 }
 
 function applyIframePermissions(iframe: HTMLIFrameElement | null | undefined) {
   if (!iframe) return;
   iframe.removeAttribute('allowfullscreen');
   iframe.setAttribute('allow', 'autoplay; encrypted-media; fullscreen');
-  injectCleanPlayerCss(iframe.contentDocument);
-  if (!iframe.dataset.cleanCssBound) {
-    iframe.dataset.cleanCssBound = '1';
-    iframe.addEventListener('load', () => {
-      injectCleanPlayerCss(iframe.contentDocument);
-    });
-  }
 }
 
 function disableYouTubeCaptions(player: YTPlayer | null | undefined) {
@@ -290,14 +264,17 @@ export function YouTubeStagePlayer({
 
             e.target.setVolume(volumeRef.current);
 
-            if (playbackStateRef.current === 'playing') {
-              e.target.playVideo();
+            const canPlayUnmuted = hasInteractedRef.current && !isMutedRef.current;
+            if (canPlayUnmuted) {
+              policyMutedRef.current = false;
+              e.target.unMute();
+            } else {
+              policyMutedRef.current = !isMutedRef.current;
+              e.target.mute();
             }
 
-            if (isMutedRef.current) {
-              e.target.mute();
-            } else {
-              e.target.unMute();
+            if (playbackStateRef.current === 'playing') {
+              e.target.playVideo();
             }
 
             const verifyAutoplay = (attempt = 0) => {
@@ -317,7 +294,7 @@ export function YouTubeStagePlayer({
                 }
 
                 if (state === 3 && attempt < 2) {
-                  verifyTimer = window.setTimeout(() => verifyAutoplay(attempt + 1), 700);
+                  verifyTimer = window.setTimeout(() => verifyAutoplay(attempt + 1), 350);
                   return;
                 }
 
@@ -332,7 +309,7 @@ export function YouTubeStagePlayer({
               }
             };
 
-            verifyTimer = window.setTimeout(() => verifyAutoplay(0), 650);
+            verifyTimer = window.setTimeout(() => verifyAutoplay(0), 220);
           },
           onApiChange: (e) => {
             if (!mounted) return;
@@ -399,9 +376,9 @@ export function YouTubeStagePlayer({
 
           if (playbackStateRef.current === 'playing' && !endedTriggeredRef.current && (st === -1 || st === 2 || st === 5)) {
             stuckPlayTicksRef.current += 1;
-            if (stuckPlayTicksRef.current === 3) {
+            if (stuckPlayTicksRef.current === 1) {
               playerRef.current.playVideo();
-            } else if (stuckPlayTicksRef.current >= 5) {
+            } else if (stuckPlayTicksRef.current >= 2) {
               stuckPlayTicksRef.current = 0;
               if (!isMutedRef.current) {
                 policyMutedRef.current = true;
@@ -431,7 +408,7 @@ export function YouTubeStagePlayer({
         } catch {
           // ignore
         }
-      }, 350);
+      }, 250);
     });
 
     return () => {

@@ -32,6 +32,8 @@ import { useRoomSocket } from '../hooks/useRoomSocket';
 import type { BannerTheme, CheerEvent, YouTubeSong } from '../types/karaoke';
 import { BANNER_PRESETS, sanitizeBannerText } from '../utils/cheers';
 import {
+  extractRoomCodeInput,
+  getRemoteConnectionStatus,
   loadRemoteLastRoom,
   saveRemoteLastRoom,
   SINGER_NAME_STORAGE_KEY,
@@ -104,9 +106,11 @@ export function MobileRemoteView({
       return 'Khách';
     }
   });
-  const [roomInput, setRoomInput] = useState(() => roomCode || loadRemoteLastRoom()?.roomCode || '');
+  const [roomInput, setRoomInput] = useState(() => roomCode || '');
   const [roomInputError, setRoomInputError] = useState<string | null>(null);
+  const [isVerifyingRoom, setIsVerifyingRoom] = useState(false);
   const [showRoomJoin, setShowRoomJoin] = useState(false);
+  const pendingConnectedRoomRef = useRef<string | null>(null);
 
   // Search & Voice Search state
   const [query, setQuery] = useState('');
@@ -136,6 +140,27 @@ export function MobileRemoteView({
     deviceName: singerName,
   });
 
+  const connectionDescriptor = getRemoteConnectionStatus({
+    roomCode,
+    connected,
+    roomStateCode: roomState?.roomCode,
+    tvConnected: roomState?.tvConnected,
+    checkingLastRoom,
+  });
+
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 2600);
+  }, []);
+
   useEffect(() => {
     if (roomCode) {
       setRoomInput(roomCode);
@@ -154,6 +179,10 @@ export function MobileRemoteView({
   useEffect(() => {
     if (!connected || !roomCode || !roomState || roomState.roomCode !== roomCode) return;
     if (!roomState.tvConnected) return;
+    if (pendingConnectedRoomRef.current === roomCode) {
+      pendingConnectedRoomRef.current = null;
+      showToast(`Đã kết nối TV phòng ${roomCode}!`);
+    }
     const saved = saveRemoteLastRoom({
       roomCode,
       deviceId,
@@ -163,20 +192,46 @@ export function MobileRemoteView({
     if (saved) {
       setLastSavedRoom(saved);
     }
-  }, [connected, roomCode, roomState, deviceId, singerName]);
+  }, [connected, roomCode, roomState, deviceId, singerName, showToast]);
 
-  const toastTimerRef = useRef<number | null>(null);
+  const verifyAndConnectRoom = useCallback(
+    async (rawInput: string) => {
+      const cleaned = extractRoomCodeInput(rawInput);
+      if (cleaned.length < 2) {
+        setRoomInputError('Vui lòng nhập Mã Phòng hợp lệ (từ 2 ký tự trở lên).');
+        return;
+      }
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-      toastTimerRef.current = null;
-    }, 2600);
-  }, []);
+      setIsVerifyingRoom(true);
+      setRoomInputError(null);
+      try {
+        const res = await fetch(`/api/rooms/${encodeURIComponent(cleaned)}/status`, {
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!res.ok) {
+          setRoomInputError('Không thể kiểm tra phòng TV lúc này. Vui lòng thử lại.');
+          return;
+        }
+        const data = (await res.json()) as { tvConnected?: boolean };
+        if (!data.tvConnected) {
+          setRoomInputError(
+            `Không tìm thấy TV đang mở ở phòng ${cleaned}. Hãy kiểm tra lại mã hiển thị trên góc màn hình TV.`
+          );
+          return;
+        }
+
+        pendingConnectedRoomRef.current = cleaned;
+        onChangeRoomCode(cleaned);
+        setShowRoomJoin(false);
+        showToast(`Đang kết nối TV phòng ${cleaned}...`);
+      } catch {
+        setRoomInputError('Kết nối chậm hoặc gián đoạn. Vui lòng kiểm tra mạng và thử lại.');
+      } finally {
+        setIsVerifyingRoom(false);
+      }
+    },
+    [onChangeRoomCode, showToast]
+  );
 
   const sendStageBanner = useCallback(
     (theme: BannerTheme, rawText: string) => {
@@ -485,26 +540,27 @@ export function MobileRemoteView({
             type="button"
             data-testid="remote-room-status-btn"
             onClick={() => {
+              setRoomInput(roomCode || '');
               setRoomInputError(null);
               setShowRoomJoin(true);
             }}
-            className="min-h-[36px] px-3 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all"
+            className={`min-h-[36px] px-3 py-1 rounded-xl font-semibold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all ${
+              connectionDescriptor.tone === 'waiting'
+                ? 'bg-rose-500/20 border border-rose-400/50 text-rose-200 hover:bg-rose-500/30'
+                : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+            }`}
             title="Nhập hoặc đổi mã phòng TV"
           >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                roomCode && connected && roomState?.tvConnected
+                connectionDescriptor.isTvReady
                   ? 'bg-emerald-700'
-                  : 'bg-slate-900/50'
+                  : connectionDescriptor.tone === 'waiting'
+                    ? 'bg-rose-400 animate-pulse'
+                    : 'bg-slate-900/50'
               }`}
             />
-            <span className="font-mono-num">
-              {roomCode
-                ? `Phòng ${roomCode}`
-                : checkingLastRoom
-                  ? 'Đang kiểm tra...'
-                  : 'Nhập mã TV'}
-            </span>
+            <span className="font-mono-num">{connectionDescriptor.label}</span>
           </button>
         </div>
       </header>
@@ -517,23 +573,27 @@ export function MobileRemoteView({
         >
           <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="text-xs text-slate-300">
-              Phòng <span className="font-mono-num font-bold text-amber-400">{lastSavedRoom.roomCode}</span> hiện chưa bật trên TV. Chạm để kết nối lại nhanh:
+              Phòng <span className="font-mono-num font-bold text-amber-400">{lastSavedRoom.roomCode}</span> vừa kết nối gần đây. Chạm để kiểm tra và vào lại:
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 data-testid="remote-rejoin-banner-btn"
+                disabled={isVerifyingRoom}
                 onClick={() => {
-                  onChangeRoomCode(lastSavedRoom.roomCode);
-                  setShowRoomJoin(false);
+                  setRoomInput(lastSavedRoom.roomCode);
+                  void verifyAndConnectRoom(lastSavedRoom.roomCode);
                 }}
-                className="min-h-[40px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs cursor-pointer whitespace-nowrap active:scale-95 transition-transform"
+                className="min-h-[40px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-semibold text-xs cursor-pointer whitespace-nowrap active:scale-95 transition-transform"
               >
                 Vào lại phòng {lastSavedRoom.roomCode} gần nhất
               </button>
               <button
                 type="button"
-                onClick={() => setShowRoomJoin(true)}
+                onClick={() => {
+                  setRoomInputError(null);
+                  setShowRoomJoin(true);
+                }}
                 className="min-h-[40px] px-3 rounded-xl border border-white/15 bg-white/5 text-slate-200 text-xs font-medium hover:bg-white/10 cursor-pointer whitespace-nowrap"
               >
                 Nhập mã TV
@@ -548,7 +608,9 @@ export function MobileRemoteView({
         <div
           data-testid="remote-room-modal"
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setShowRoomJoin(false)}
+          onClick={() => {
+            if (!isVerifyingRoom) setShowRoomJoin(false);
+          }}
         >
           <div
             role="dialog"
@@ -582,15 +644,7 @@ export function MobileRemoteView({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                const cleaned = roomInput.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-                if (cleaned.length < 2) {
-                  setRoomInputError('Vui lòng nhập Mã Phòng hợp lệ (từ 2 ký tự trở lên).');
-                  return;
-                }
-                setRoomInputError(null);
-                onChangeRoomCode(cleaned);
-                setShowRoomJoin(false);
-                showToast(`Đang kết nối phòng ${cleaned}...`);
+                void verifyAndConnectRoom(roomInput);
               }}
               className="space-y-4"
             >
@@ -600,26 +654,31 @@ export function MobileRemoteView({
                   data-testid="remote-room-code-input"
                   value={roomInput}
                   onChange={(e) => {
-                    setRoomInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+                    setRoomInput(e.target.value);
                     if (roomInputError) setRoomInputError(null);
                   }}
-                  maxLength={6}
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
                   autoFocus
                   placeholder="Nhập mã phòng (VD: HKM3)"
                   aria-label="Mã phòng TV"
                   className="w-full h-14 px-4 rounded-xl bg-[#0B0F17] border border-slate-500/70 focus:border-cyan-400 font-mono-num text-lg font-semibold text-white uppercase tracking-widest placeholder:text-slate-500 placeholder:tracking-normal placeholder:font-sans outline-none transition-colors"
                 />
                 {roomInputError && (
-                  <p className="text-xs text-rose-400 px-1">{roomInputError}</p>
+                  <p data-testid="remote-room-error" className="text-xs text-rose-400 px-1 leading-relaxed">
+                    {roomInputError}
+                  </p>
                 )}
               </div>
 
               <button
                 type="submit"
+                disabled={isVerifyingRoom}
                 data-testid="remote-connect-tv-btn"
-                className="w-full sm:w-auto min-w-[200px] h-12 px-6 mx-auto rounded-xl bg-[#00E5FF] hover:bg-[#33ECFF] text-slate-950 font-bold text-sm shadow-[0_6px_22px_rgba(0,229,255,0.28)] cursor-pointer active:scale-95 transition-all"
+                className="w-full sm:w-auto min-w-[200px] h-12 px-6 mx-auto rounded-xl bg-[#00E5FF] hover:bg-[#33ECFF] disabled:opacity-65 text-slate-950 font-bold text-sm shadow-[0_6px_22px_rgba(0,229,255,0.28)] cursor-pointer active:scale-95 transition-all"
               >
-                Kết Nối TV Ngay
+                {isVerifyingRoom ? 'Đang kết nối TV...' : 'Kết Nối TV Ngay'}
               </button>
             </form>
 
@@ -628,12 +687,12 @@ export function MobileRemoteView({
                 <button
                   type="button"
                   data-testid="remote-rejoin-btn"
+                  disabled={isVerifyingRoom}
                   onClick={() => {
-                    onChangeRoomCode(lastSavedRoom.roomCode);
-                    setShowRoomJoin(false);
-                    showToast(`Đang vào lại phòng ${lastSavedRoom.roomCode}...`);
+                    setRoomInput(lastSavedRoom.roomCode);
+                    void verifyAndConnectRoom(lastSavedRoom.roomCode);
                   }}
-                  className="w-full min-h-[42px] px-4 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-semibold text-xs cursor-pointer transition-colors"
+                  className="w-full min-h-[42px] px-4 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-60 text-amber-300 font-semibold text-xs cursor-pointer transition-colors"
                 >
                   Vào lại phòng {lastSavedRoom.roomCode} gần nhất
                 </button>
@@ -769,12 +828,23 @@ export function MobileRemoteView({
                       <button
                         type="button"
                         onClick={() => {
+                          if (!roomCode) {
+                            setRoomInputError('Vui lòng nhập Mã Phòng TV trước khi chọn bài.');
+                            setShowRoomJoin(true);
+                            return;
+                          }
                           sendMessage({
                             type: 'queue:add',
                             song,
                             requestedBy: singerName,
                           });
-                          showToast('Đã thêm vào hàng chờ');
+                          if (!connected) {
+                            showToast(`Đang gửi bài tới phòng ${roomCode}...`);
+                          } else if (roomState && !roomState.tvConnected) {
+                            showToast(`TV phòng ${roomCode} chưa bật, hãy kiểm tra mã TV.`);
+                          } else {
+                            showToast('Đã thêm vào hàng chờ');
+                          }
                         }}
                         className="min-h-[44px] rounded-xl bg-amber-500 text-slate-950 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                       >
@@ -785,13 +855,24 @@ export function MobileRemoteView({
                       <button
                         type="button"
                         onClick={() => {
+                          if (!roomCode) {
+                            setRoomInputError('Vui lòng nhập Mã Phòng TV trước khi chọn bài.');
+                            setShowRoomJoin(true);
+                            return;
+                          }
                           sendMessage({
                             type: 'queue:add',
                             song,
                             requestedBy: singerName,
                             priority: true,
                           });
-                          showToast('Đã ưu tiên lên đầu hàng chờ');
+                          if (!connected) {
+                            showToast(`Đang gửi bài tới phòng ${roomCode}...`);
+                          } else if (roomState && !roomState.tvConnected) {
+                            showToast(`TV phòng ${roomCode} chưa bật, hãy kiểm tra mã TV.`);
+                          } else {
+                            showToast('Đã ưu tiên lên đầu hàng chờ');
+                          }
                         }}
                         className="min-h-[44px] rounded-xl border border-white/12 bg-white/5 text-white font-medium text-xs flex items-center justify-center gap-1 cursor-pointer"
                       >
@@ -802,12 +883,23 @@ export function MobileRemoteView({
                       <button
                         type="button"
                         onClick={() => {
+                          if (!roomCode) {
+                            setRoomInputError('Vui lòng nhập Mã Phòng TV trước khi phát bài.');
+                            setShowRoomJoin(true);
+                            return;
+                          }
                           sendMessage({
                             type: 'queue:play_now',
                             song,
                             requestedBy: singerName,
                           });
-                          showToast('Đang phát ngay trên TV');
+                          if (!connected) {
+                            showToast(`Đang gửi lệnh phát tới phòng ${roomCode}...`);
+                          } else if (roomState && !roomState.tvConnected) {
+                            showToast(`TV phòng ${roomCode} chưa bật, hãy kiểm tra mã TV.`);
+                          } else {
+                            showToast('Đang phát ngay trên TV');
+                          }
                         }}
                         className="min-h-[44px] rounded-xl border border-amber-500/35 bg-amber-500/10 text-amber-300 font-medium text-xs flex items-center justify-center gap-1 cursor-pointer"
                       >

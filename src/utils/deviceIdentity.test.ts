@@ -4,8 +4,10 @@ import {
   deduplicateRemotes,
   detectDeviceType,
   DEVICE_ID_STORAGE_KEY,
+  extractRoomCodeInput,
   generateDistinctRoomCode,
   getOrCreateDeviceId,
+  getRemoteConnectionStatus,
   loadRemoteLastRoom,
   REMOTE_LAST_ROOM_STORAGE_KEY,
   resolveTvRoomCode,
@@ -114,4 +116,40 @@ test('deduplicateRemotes collapses duplicate connections sharing the same device
   assert.equal(deduped.length, 2);
   assert.equal(deduped.find((r) => r.deviceId === 'uuid-a')?.name, 'Lan Anh');
   assert.equal(deduped.find((r) => r.deviceId === 'uuid-b')?.name, 'Tuấn');
+});
+
+test('extractRoomCodeInput extracts codes from plain text and pasted QR URLs', () => {
+  assert.equal(extractRoomCodeInput(' hkm3 '), 'HKM3');
+  assert.equal(extractRoomCodeInput('16-36'), '1636');
+  assert.equal(extractRoomCodeInput('https://example.com/?mode=remote&room=ab9x'), 'AB9X');
+  assert.equal(extractRoomCodeInput('mode=remote&room=ktv8'), 'KTV8');
+});
+
+test('getRemoteConnectionStatus accurately reflects unpaired, waiting-for-TV, and connected states', () => {
+  assert.deepEqual(
+    getRemoteConnectionStatus({ roomCode: '', connected: false, checkingLastRoom: false }),
+    { isTvReady: false, label: 'Nhập mã TV', tone: 'unpaired' }
+  );
+  assert.deepEqual(
+    getRemoteConnectionStatus({ roomCode: '', connected: false, checkingLastRoom: true }),
+    { isTvReady: false, label: 'Đang kiểm tra...', tone: 'checking' }
+  );
+  assert.deepEqual(
+    getRemoteConnectionStatus({
+      roomCode: 'HKM3',
+      connected: true,
+      roomStateCode: 'HKM3',
+      tvConnected: false,
+    }),
+    { isTvReady: false, label: 'Chờ TV · HKM3', tone: 'waiting' }
+  );
+  assert.deepEqual(
+    getRemoteConnectionStatus({
+      roomCode: 'HKM3',
+      connected: true,
+      roomStateCode: 'HKM3',
+      tvConnected: true,
+    }),
+    { isTvReady: true, label: 'Phòng HKM3', tone: 'connected' }
+  );
 });

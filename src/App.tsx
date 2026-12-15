@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TvStageView } from './components/TvStageView';
 import { MobileRemoteView } from './components/MobileRemoteView';
 import {
@@ -47,6 +47,7 @@ export default function App() {
   const [initial] = useState<InitialAppState>(getInitialAppMode);
   const [mode] = useState<'tv' | 'remote'>(initial.mode);
   const [roomCode, setRoomCode] = useState<string>(initial.roomCode);
+  const manualRoomOverrideRef = useRef(false);
   const [checkingLastRoom, setCheckingLastRoom] = useState<boolean>(
     () => initial.mode === 'remote' && !initial.hasExplicitUrlRoom && Boolean(initial.lastSavedRoom)
   );
@@ -64,8 +65,8 @@ export default function App() {
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { active?: boolean; tvConnected?: boolean } | null) => {
-        if (!active) return;
-        if (data && (data.active || data.tvConnected)) {
+        if (!active || manualRoomOverrideRef.current) return;
+        if (data && data.tvConnected) {
           setRoomCode(targetCode);
         }
       })
@@ -101,6 +102,8 @@ export default function App() {
         onChangeRoomCode={(code) => {
           const normalized = normalizeRoomCode(code);
           if (normalized) {
+            manualRoomOverrideRef.current = true;
+            setCheckingLastRoom(false);
             setRoomCode(normalized);
           }
         }}

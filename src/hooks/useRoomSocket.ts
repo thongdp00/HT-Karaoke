@@ -38,11 +38,13 @@ export function useRoomSocket({
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const pendingQueueRef = useRef<ClientMessage[]>([]);
+  const activeRoomRef = useRef(roomCode);
   const onCheerRef = useRef(onCheer);
   const onBannerRef = useRef(onBanner);
   const deviceNameRef = useRef(deviceName);
   const lastJoinedDeviceNameRef = useRef(deviceName);
 
+  activeRoomRef.current = roomCode;
   onCheerRef.current = onCheer;
   onBannerRef.current = onBanner;
   deviceNameRef.current = deviceName;
@@ -51,15 +53,19 @@ export function useRoomSocket({
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(msg));
-    } else {
+    } else if (activeRoomRef.current) {
       pendingQueueRef.current.push(msg);
     }
   }, []);
 
   useEffect(() => {
+    // Clear stale state & queued commands whenever switching rooms or disconnecting
+    pendingQueueRef.current = [];
+    setRoomState((prev) => (prev && prev.roomCode === roomCode ? prev : null));
+    setConnected(false);
+    setError(null);
+
     if (!roomCode) {
-      setConnected(false);
-      setRoomState(null);
       return;
     }
 
@@ -97,10 +103,13 @@ export function useRoomSocket({
       };
 
       ws.onmessage = (event) => {
+        if (cancelled) return;
         try {
           const msg = JSON.parse(event.data) as ServerMessage;
           if (msg.type === 'room:state') {
-            setRoomState(msg.state);
+            if (msg.state.roomCode === activeRoomRef.current) {
+              setRoomState(msg.state);
+            }
           } else if (msg.type === 'stage:cheer') {
             onCheerRef.current?.(msg.cheer);
           } else if (msg.type === 'stage:banner') {
@@ -115,14 +124,18 @@ export function useRoomSocket({
 
       ws.onclose = () => {
         setConnected(false);
-        wsRef.current = null;
+        if (wsRef.current === ws) {
+          wsRef.current = null;
+        }
         if (!cancelled) {
-          reconnectTimerRef.current = window.setTimeout(connect, 1800);
+          reconnectTimerRef.current = window.setTimeout(connect, 1500);
         }
       };
 
       ws.onerror = () => {
-        setError('Mất kết nối tới phòng hát, đang kết nối lại...');
+        if (!cancelled) {
+          setError('Mất kết nối tới phòng hát, đang kết nối lại...');
+        }
       };
     };
 
@@ -132,6 +145,7 @@ export function useRoomSocket({
       cancelled = true;
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
       }
       if (wsRef.current) {
         wsRef.current.close();
