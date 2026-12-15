@@ -26,10 +26,17 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { useRoomSocket } from '../hooks/useRoomSocket';
 import type { BannerTheme, CheerEvent, YouTubeSong } from '../types/karaoke';
 import { BANNER_PRESETS, sanitizeBannerText } from '../utils/cheers';
+import {
+  loadRemoteLastRoom,
+  saveRemoteLastRoom,
+  SINGER_NAME_STORAGE_KEY,
+  type RemoteLastRoom,
+} from '../utils/deviceIdentity';
 import { getSponsorCategoryMeta } from '../utils/youtubeEmbedProxy';
 import { SponsorTimelineOverlay } from './SponsorTimelineOverlay';
 
@@ -58,6 +65,7 @@ interface SpeechRecognitionInstance {
 
 interface MobileRemoteViewProps {
   roomCode: string;
+  checkingLastRoom?: boolean;
   onChangeRoomCode: (newCode: string) => void;
 }
 
@@ -80,17 +88,24 @@ function formatSeconds(sec: number): string {
 
 export function MobileRemoteView({
   roomCode,
+  checkingLastRoom = false,
   onChangeRoomCode,
 }: MobileRemoteViewProps) {
   const [tab, setTab] = useState<'search' | 'queue' | 'controls'>('search');
+  const [lastSavedRoom, setLastSavedRoom] = useState<RemoteLastRoom | null>(() =>
+    loadRemoteLastRoom()
+  );
   const [singerName, setSingerName] = useState<string>(() => {
     try {
-      return localStorage.getItem('htkaraoke_singer_name') || 'Khách';
+      const savedName = localStorage.getItem(SINGER_NAME_STORAGE_KEY);
+      if (savedName) return savedName;
+      return loadRemoteLastRoom()?.singerName || 'Khách';
     } catch {
       return 'Khách';
     }
   });
-  const [roomInput, setRoomInput] = useState(roomCode);
+  const [roomInput, setRoomInput] = useState(() => roomCode || loadRemoteLastRoom()?.roomCode || '');
+  const [roomInputError, setRoomInputError] = useState<string | null>(null);
   const [showRoomJoin, setShowRoomJoin] = useState(false);
 
   // Search & Voice Search state
@@ -115,15 +130,40 @@ export function MobileRemoteView({
   const [seekPreviewTime, setSeekPreviewTime] = useState<number | null>(null);
   const [customBannerText, setCustomBannerText] = useState('');
 
-  const { roomState, connected, sendMessage } = useRoomSocket({
+  const { roomState, connected, sendMessage, deviceId } = useRoomSocket({
     roomCode,
     role: 'remote',
     deviceName: singerName,
   });
 
   useEffect(() => {
-    setRoomInput(roomCode);
+    if (roomCode) {
+      setRoomInput(roomCode);
+      setRoomInputError(null);
+    }
   }, [roomCode]);
+
+  // Auto-open "Nhập Mã Phòng TV" modal when remote has no room yet after auto-reconnect check
+  useEffect(() => {
+    if (!checkingLastRoom && !roomCode) {
+      setShowRoomJoin(true);
+    }
+  }, [checkingLastRoom, roomCode]);
+
+  // Persist last successfully connected room alongside deviceId and singerName
+  useEffect(() => {
+    if (!connected || !roomCode || !roomState || roomState.roomCode !== roomCode) return;
+    if (!roomState.tvConnected) return;
+    const saved = saveRemoteLastRoom({
+      roomCode,
+      deviceId,
+      singerName: singerName.trim() || 'Khách',
+      updatedAt: Date.now(),
+    });
+    if (saved) {
+      setLastSavedRoom(saved);
+    }
+  }, [connected, roomCode, roomState, deviceId, singerName]);
 
   const toastTimerRef = useRef<number | null>(null);
 
@@ -369,7 +409,16 @@ export function MobileRemoteView({
   const handleSaveSingerName = (val: string) => {
     setSingerName(val);
     try {
-      localStorage.setItem('htkaraoke_singer_name', val);
+      localStorage.setItem(SINGER_NAME_STORAGE_KEY, val);
+      if (lastSavedRoom && lastSavedRoom.roomCode === roomCode) {
+        const updated = saveRemoteLastRoom({
+          roomCode,
+          deviceId,
+          singerName: val.trim() || 'Khách',
+          updatedAt: Date.now(),
+        });
+        if (updated) setLastSavedRoom(updated);
+      }
     } catch {
       // ignore
     }
@@ -429,57 +478,167 @@ export function MobileRemoteView({
           <span className="font-display text-base font-bold text-white whitespace-nowrap shrink-0">
             HT Karaoke
           </span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setShowRoomJoin((v) => !v)}
-            className="text-xs text-slate-300 hover:text-amber-400 font-mono-num whitespace-nowrap shrink-0 cursor-pointer"
+            data-testid="remote-room-status-btn"
+            onClick={() => {
+              setRoomInputError(null);
+              setShowRoomJoin(true);
+            }}
+            className="min-h-[36px] px-3 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all"
+            title="Nhập hoặc đổi mã phòng TV"
           >
-            · {roomCode} · {connected ? (roomState?.tvConnected ? 'Đã nối TV' : 'Chờ TV') : 'Đang nối'}
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                roomCode && connected && roomState?.tvConnected
+                  ? 'bg-emerald-700'
+                  : 'bg-slate-900/50'
+              }`}
+            />
+            <span className="font-mono-num">
+              {roomCode
+                ? `Phòng ${roomCode}`
+                : checkingLastRoom
+                  ? 'Đang kiểm tra...'
+                  : 'Nhập mã TV'}
+            </span>
           </button>
         </div>
       </header>
 
-      {/* Expandable Room Switch & Singer Name Bar */}
+      {/* Quick 1-Tap Rejoin Banner when dismissed without active room */}
+      {!roomCode && !checkingLastRoom && !showRoomJoin && lastSavedRoom && (
+        <div
+          data-testid="remote-rejoin-banner"
+          className="bg-[#131620] border-b border-amber-500/25 px-4 py-3"
+        >
+          <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="text-xs text-slate-300">
+              Phòng <span className="font-mono-num font-bold text-amber-400">{lastSavedRoom.roomCode}</span> hiện chưa bật trên TV. Chạm để kết nối lại nhanh:
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="remote-rejoin-banner-btn"
+                onClick={() => {
+                  onChangeRoomCode(lastSavedRoom.roomCode);
+                  setShowRoomJoin(false);
+                }}
+                className="min-h-[40px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs cursor-pointer whitespace-nowrap active:scale-95 transition-transform"
+              >
+                Vào lại phòng {lastSavedRoom.roomCode} gần nhất
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowRoomJoin(true)}
+                className="min-h-[40px] px-3 rounded-xl border border-white/15 bg-white/5 text-slate-200 text-xs font-medium hover:bg-white/10 cursor-pointer whitespace-nowrap"
+              >
+                Nhập mã TV
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Centered "Nhập Mã Phòng TV" Modal */}
       {showRoomJoin && (
-        <div className="bg-[#131620] border-b border-white/10 px-4 py-3">
-          <div className="max-w-5xl mx-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div
+          data-testid="remote-room-modal"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowRoomJoin(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="remote-room-modal-title"
+            className="w-full max-w-sm bg-[#161B26] border border-white/12 rounded-2xl p-6 sm:p-7 text-center space-y-5 shadow-2xl relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-label="Đóng hộp thoại nhập mã phòng"
+              onClick={() => setShowRoomJoin(false)}
+              className="absolute top-3.5 right-3.5 p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="space-y-2.5 pt-1">
+              <h2
+                id="remote-room-modal-title"
+                className="font-display text-2xl sm:text-[26px] font-bold text-white leading-tight"
+              >
+                <span aria-hidden="true">🔑 </span>
+                Nhập Mã Phòng TV
+              </h2>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                Vui lòng nhập Mã Phòng hiển thị trên góc màn hình TV để kết nối chọn bài:
+              </p>
+            </div>
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                const cleaned = roomInput.trim().toUpperCase();
-                if (cleaned) {
-                  onChangeRoomCode(cleaned);
-                  setShowRoomJoin(false);
+                const cleaned = roomInput.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+                if (cleaned.length < 2) {
+                  setRoomInputError('Vui lòng nhập Mã Phòng hợp lệ (từ 2 ký tự trở lên).');
+                  return;
                 }
+                setRoomInputError(null);
+                onChangeRoomCode(cleaned);
+                setShowRoomJoin(false);
+                showToast(`Đang kết nối phòng ${cleaned}...`);
               }}
-              className="flex items-center gap-2"
+              className="space-y-4"
             >
-              <input
-                type="text"
-                value={roomInput}
-                onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
-                maxLength={6}
-                placeholder="Mã phòng TV"
-                className="flex-1 h-11 px-3 rounded-xl bg-[#090A0F] border border-white/15 font-mono-num text-sm text-white uppercase"
-              />
+              <div className="space-y-1.5 text-left">
+                <input
+                  type="text"
+                  data-testid="remote-room-code-input"
+                  value={roomInput}
+                  onChange={(e) => {
+                    setRoomInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+                    if (roomInputError) setRoomInputError(null);
+                  }}
+                  maxLength={6}
+                  autoFocus
+                  placeholder="Nhập mã phòng (VD: HKM3)"
+                  aria-label="Mã phòng TV"
+                  className="w-full h-14 px-4 rounded-xl bg-[#0B0F17] border border-slate-500/70 focus:border-cyan-400 font-mono-num text-lg font-semibold text-white uppercase tracking-widest placeholder:text-slate-500 placeholder:tracking-normal placeholder:font-sans outline-none transition-colors"
+                />
+                {roomInputError && (
+                  <p className="text-xs text-rose-400 px-1">{roomInputError}</p>
+                )}
+              </div>
+
               <button
                 type="submit"
-                className="h-11 px-4 rounded-xl bg-amber-500 text-slate-950 font-semibold text-xs cursor-pointer whitespace-nowrap"
+                data-testid="remote-connect-tv-btn"
+                className="w-full sm:w-auto min-w-[200px] h-12 px-6 mx-auto rounded-xl bg-[#00E5FF] hover:bg-[#33ECFF] text-slate-950 font-bold text-sm shadow-[0_6px_22px_rgba(0,229,255,0.28)] cursor-pointer active:scale-95 transition-all"
               >
-                Vào phòng
+                Kết Nối TV Ngay
               </button>
             </form>
 
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-400 shrink-0">Tên người hát:</span>
-              <input
-                type="text"
-                value={singerName}
-                onChange={(e) => handleSaveSingerName(e.target.value)}
-                placeholder="Nhập tên của bạn"
-                className="flex-1 h-11 px-3 rounded-xl bg-[#090A0F] border border-white/15 text-sm text-white"
-              />
-            </div>
+            {lastSavedRoom && lastSavedRoom.roomCode !== roomCode && (
+              <div className="pt-3 border-t border-white/10 space-y-2">
+                <button
+                  type="button"
+                  data-testid="remote-rejoin-btn"
+                  onClick={() => {
+                    onChangeRoomCode(lastSavedRoom.roomCode);
+                    setShowRoomJoin(false);
+                    showToast(`Đang vào lại phòng ${lastSavedRoom.roomCode}...`);
+                  }}
+                  className="w-full min-h-[42px] px-4 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-semibold text-xs cursor-pointer transition-colors"
+                >
+                  Vào lại phòng {lastSavedRoom.roomCode} gần nhất
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

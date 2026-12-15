@@ -1,55 +1,95 @@
 import { useEffect, useState } from 'react';
 import { TvStageView } from './components/TvStageView';
 import { MobileRemoteView } from './components/MobileRemoteView';
+import {
+  getOrCreateDeviceId,
+  loadRemoteLastRoom,
+  normalizeRoomCode,
+  resolveTvRoomCode,
+  type RemoteLastRoom,
+} from './utils/deviceIdentity';
 
-function generateRoomCode(): string {
-  const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-  let out = '';
-  for (let i = 0; i < 4; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
+interface InitialAppState {
+  mode: 'tv' | 'remote';
+  roomCode: string;
+  hasExplicitUrlRoom: boolean;
+  lastSavedRoom: RemoteLastRoom | null;
 }
 
-function getInitialAppMode(): { mode: 'tv' | 'remote'; roomCode: string } {
+function getInitialAppMode(): InitialAppState {
+  // Always ensure device UUID exists in localStorage on first launch
+  getOrCreateDeviceId();
+
   const params = new URLSearchParams(window.location.search);
   const urlMode = params.get('mode');
-  const urlRoom = params.get('room')?.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const urlRoom = normalizeRoomCode(params.get('room'));
 
   if (urlMode === 'remote') {
+    const lastSavedRoom = loadRemoteLastRoom();
     return {
       mode: 'remote',
-      roomCode: urlRoom || 'KTV8',
+      roomCode: urlRoom || '',
+      hasExplicitUrlRoom: Boolean(urlRoom),
+      lastSavedRoom,
     };
   }
 
-  let storedRoom = '';
-  try {
-    storedRoom = sessionStorage.getItem('karastage_tv_room') || '';
-  } catch {
-    storedRoom = '';
-  }
-
-  const finalRoom = urlRoom || storedRoom || generateRoomCode();
-  try {
-    sessionStorage.setItem('karastage_tv_room', finalRoom);
-  } catch {
-    // ignore
-  }
-
-  return { mode: 'tv', roomCode: finalRoom };
+  const finalRoom = resolveTvRoomCode(urlRoom);
+  return {
+    mode: 'tv',
+    roomCode: finalRoom,
+    hasExplicitUrlRoom: Boolean(urlRoom),
+    lastSavedRoom: null,
+  };
 }
 
 export default function App() {
-  const [initial] = useState(getInitialAppMode);
+  const [initial] = useState<InitialAppState>(getInitialAppMode);
   const [mode] = useState<'tv' | 'remote'>(initial.mode);
   const [roomCode, setRoomCode] = useState<string>(initial.roomCode);
+  const [checkingLastRoom, setCheckingLastRoom] = useState<boolean>(
+    () => initial.mode === 'remote' && !initial.hasExplicitUrlRoom && Boolean(initial.lastSavedRoom)
+  );
+
+  // When remote opens without ?room=, check if last connected room is currently active and auto-connect
+  useEffect(() => {
+    if (mode !== 'remote' || initial.hasExplicitUrlRoom || !initial.lastSavedRoom) {
+      return;
+    }
+    let active = true;
+    const targetCode = initial.lastSavedRoom.roomCode;
+
+    fetch(`/api/rooms/${encodeURIComponent(targetCode)}/status`, {
+      signal: AbortSignal.timeout(4000),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { active?: boolean; tvConnected?: boolean } | null) => {
+        if (!active) return;
+        if (data && (data.active || data.tvConnected)) {
+          setRoomCode(targetCode);
+        }
+      })
+      .catch(() => {
+        // Leave roomCode empty so user can tap "Vào lại phòng [MÃ_PHÒNG] gần nhất"
+      })
+      .finally(() => {
+        if (active) setCheckingLastRoom(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [mode, initial.hasExplicitUrlRoom, initial.lastSavedRoom]);
 
   // Sync URL query params cleanly without full page reload
   useEffect(() => {
     const url = new URL(window.location.href);
     url.searchParams.set('mode', mode);
-    url.searchParams.set('room', roomCode);
+    if (roomCode) {
+      url.searchParams.set('room', roomCode);
+    } else {
+      url.searchParams.delete('room');
+    }
     window.history.replaceState({}, '', url.toString());
   }, [mode, roomCode]);
 
@@ -57,7 +97,13 @@ export default function App() {
     return (
       <MobileRemoteView
         roomCode={roomCode}
-        onChangeRoomCode={(code) => setRoomCode(code)}
+        checkingLastRoom={checkingLastRoom}
+        onChangeRoomCode={(code) => {
+          const normalized = normalizeRoomCode(code);
+          if (normalized) {
+            setRoomCode(normalized);
+          }
+        }}
       />
     );
   }

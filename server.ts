@@ -31,6 +31,7 @@ import {
   isValidCheerKind,
   sanitizeBannerText,
 } from './src/utils/cheers.ts';
+import { deduplicateRemotes, normalizeRoomCode } from './src/utils/deviceIdentity.ts';
 
 dotenv.config();
 
@@ -475,9 +476,12 @@ async function searchYouTubeLive(query: string, karaokeOnly: boolean): Promise<Y
 interface ClientMeta {
   ws: WebSocket;
   id: string;
+  deviceId: string;
   roomCode: string;
   role: ClientRole;
   name: string;
+  deviceType: string;
+  joinedAt: number;
 }
 
 const rooms = new Map<string, RoomState>();
@@ -528,15 +532,27 @@ function syncPresence(roomCode: string) {
     return;
   }
   let hasTv = false;
-  const remotes: { id: string; name: string; joinedAt: number }[] = [];
+  const rawRemotes: Array<{
+    id: string;
+    deviceId: string;
+    name: string;
+    deviceType: string;
+    joinedAt: number;
+  }> = [];
   for (const c of clients) {
     if (c.role === 'tv') hasTv = true;
     if (c.role === 'remote') {
-      remotes.push({ id: c.id, name: c.name, joinedAt: Date.now() });
+      rawRemotes.push({
+        id: c.id,
+        deviceId: c.deviceId,
+        name: c.name,
+        deviceType: c.deviceType,
+        joinedAt: c.joinedAt,
+      });
     }
   }
   room.tvConnected = hasTv;
-  room.remotes = remotes;
+  room.remotes = deduplicateRemotes(rawRemotes);
 }
 
 function broadcastRoomState(roomCode: string) {
@@ -878,6 +894,22 @@ async function startServer() {
   app.get('/api/youtube/catalog', handleCatalog);
   app.get('/api/tizentube/catalog', handleCatalog);
 
+  // Room status check (read-only, does not create empty rooms)
+  app.get('/api/rooms/:code/status', (req, res) => {
+    const code = normalizeRoomCode(req.params.code);
+    const room = code ? rooms.get(code) : undefined;
+    const active = Boolean(
+      room && (room.tvConnected || room.currentSong || room.queue.length > 0 || room.remotes.length > 0)
+    );
+    res.json({
+      roomCode: code,
+      exists: Boolean(room),
+      active,
+      tvConnected: Boolean(room?.tvConnected),
+      remoteCount: room?.remotes.length || 0,
+    });
+  });
+
   // Room state REST helper
   app.get('/api/rooms/:code', (req, res) => {
     const room = getOrCreateRoom(req.params.code);
@@ -909,19 +941,53 @@ async function startServer() {
         }
 
         const id = `c_${Math.random().toString(36).slice(2, 9)}`;
+        const cleanDeviceId = (msg.deviceId || '').trim().slice(0, 80) || id;
+        const cleanDeviceType = (msg.deviceType || '').trim().slice(0, 60) || (msg.role === 'tv' ? 'Smart TV' : 'Điện thoại');
+
+        if (!roomClients.has(room.roomCode)) {
+          roomClients.set(room.roomCode, new Set());
+        }
+        const targetSet = roomClients.get(room.roomCode)!;
+
+        // Deduplicate previous open/stale connections from the same deviceId (e.g. browser F5)
+        if (msg.role === 'remote' && cleanDeviceId) {
+          for (const existing of Array.from(targetSet)) {
+            if (existing.role === 'remote' && existing.deviceId === cleanDeviceId && existing.ws !== ws) {
+              targetSet.delete(existing);
+              try {
+                existing.ws.terminate();
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+
+        const uniqueRemoteCount = deduplicateRemotes(
+          Array.from(targetSet)
+            .filter((c) => c.role === 'remote')
+            .map((c) => ({
+              id: c.id,
+              deviceId: c.deviceId,
+              name: c.name,
+              deviceType: c.deviceType,
+              joinedAt: c.joinedAt,
+            }))
+        ).length;
+
         clientMeta = {
           ws,
           id,
+          deviceId: cleanDeviceId,
           roomCode: room.roomCode,
           role: msg.role,
           name:
             (msg.deviceName || '').trim() ||
-            (msg.role === 'tv' ? 'Android TV' : `Điện thoại ${room.remotes.length + 1}`),
+            (msg.role === 'tv' ? 'Android TV' : `Điện thoại ${uniqueRemoteCount + 1}`),
+          deviceType: cleanDeviceType,
+          joinedAt: Date.now(),
         };
-        if (!roomClients.has(room.roomCode)) {
-          roomClients.set(room.roomCode, new Set());
-        }
-        roomClients.get(room.roomCode)!.add(clientMeta);
+        targetSet.add(clientMeta);
         syncPresence(room.roomCode);
         broadcastRoomState(room.roomCode);
         return;

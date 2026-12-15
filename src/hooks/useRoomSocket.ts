@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   BannerEvent,
   CheerEvent,
@@ -7,11 +7,14 @@ import type {
   RoomState,
   ServerMessage,
 } from '../types/karaoke';
+import { detectDeviceType, getOrCreateDeviceId } from '../utils/deviceIdentity';
 
 interface UseRoomSocketOptions {
   roomCode: string;
   role: ClientRole;
   deviceName?: string;
+  deviceId?: string;
+  deviceType?: string;
   onCheer?: (c: CheerEvent) => void;
   onBanner?: (b: BannerEvent) => void;
 }
@@ -20,12 +23,17 @@ export function useRoomSocket({
   roomCode,
   role,
   deviceName,
+  deviceId,
+  deviceType,
   onCheer,
   onBanner,
 }: UseRoomSocketOptions) {
   const [roomState, setRoomState] = useState<RoomState | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const resolvedDeviceId = useMemo(() => deviceId || getOrCreateDeviceId(), [deviceId]);
+  const resolvedDeviceType = useMemo(() => deviceType || detectDeviceType(), [deviceType]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -49,6 +57,12 @@ export function useRoomSocket({
   }, []);
 
   useEffect(() => {
+    if (!roomCode) {
+      setConnected(false);
+      setRoomState(null);
+      return;
+    }
+
     let cancelled = false;
 
     const connect = () => {
@@ -72,6 +86,8 @@ export function useRoomSocket({
             roomCode,
             role,
             deviceName: deviceNameRef.current,
+            deviceId: resolvedDeviceId,
+            deviceType: resolvedDeviceType,
           } satisfies ClientMessage)
         );
         while (pendingQueueRef.current.length > 0) {
@@ -122,11 +138,11 @@ export function useRoomSocket({
         wsRef.current = null;
       }
     };
-  }, [roomCode, role]);
+  }, [roomCode, role, resolvedDeviceId, resolvedDeviceType]);
 
   // Update device name on active socket without closing/reopening connection
   useEffect(() => {
-    if (deviceName === lastJoinedDeviceNameRef.current) return;
+    if (!roomCode || deviceName === lastJoinedDeviceNameRef.current) return;
     const timer = window.setTimeout(() => {
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {
@@ -137,12 +153,21 @@ export function useRoomSocket({
             roomCode,
             role,
             deviceName,
+            deviceId: resolvedDeviceId,
+            deviceType: resolvedDeviceType,
           } satisfies ClientMessage)
         );
       }
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [deviceName, roomCode, role]);
+  }, [deviceName, roomCode, role, resolvedDeviceId, resolvedDeviceType]);
 
-  return { roomState, connected, error, sendMessage };
+  return {
+    roomState,
+    connected,
+    error,
+    sendMessage,
+    deviceId: resolvedDeviceId,
+    deviceType: resolvedDeviceType,
+  };
 }

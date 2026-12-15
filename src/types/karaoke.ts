@@ -15,7 +15,9 @@ export interface QueueItem extends YouTubeSong {
 
 export interface ConnectedRemote {
   id: string;
+  deviceId: string;
   name: string;
+  deviceType: string;
   joinedAt: number;
 }
 
@@ -65,7 +67,14 @@ export interface RoomState {
 export type ClientRole = 'tv' | 'remote';
 
 export type ClientMessage =
-  | { type: 'room:join'; roomCode: string; role: ClientRole; deviceName?: string }
+  | {
+      type: 'room:join';
+      roomCode: string;
+      role: ClientRole;
+      deviceName?: string;
+      deviceId?: string;
+      deviceType?: string;
+    }
   | { type: 'queue:add'; song: YouTubeSong; requestedBy?: string; priority?: boolean }
   | { type: 'queue:play_now'; song: YouTubeSong; requestedBy?: string }
   | { type: 'queue:remove'; itemId: string }
