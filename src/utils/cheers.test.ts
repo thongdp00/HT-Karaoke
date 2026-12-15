@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   appendCheerEvent,
   BANNER_PRESETS,
+  generateCheerParticles,
   getBannerThemeMeta,
   getCheerMeta,
   isValidBannerTheme,
@@ -19,9 +20,25 @@ test('VALID_CHEER_KINDS covers all remote cheer effects with emoji and Vietnames
     const meta = getCheerMeta(kind);
     assert.ok(meta.emoji.length > 0);
     assert.ok(meta.label.length > 0);
+    assert.ok(meta.particleEmojis.length > 0);
   }
   assert.equal(VALID_CHEER_KINDS.length, 8);
   assert.equal(isValidCheerKind('unknown_kind'), false);
+});
+
+test('generateCheerParticles returns deterministic floating emojis and confetti bursts for every kind', () => {
+  const a = generateCheerParticles('ch_101', 'dj_horn');
+  const b = generateCheerParticles('ch_101', 'dj_horn');
+  assert.deepEqual(a, b);
+  assert.equal(a.emojis.length, 6);
+  assert.equal(a.confetti.length, 24);
+  assert.ok(a.emojis.every((e) => ['🎺', '🎶', '✨'].includes(e.emoji)));
+  assert.ok(a.emojis.every((e) => e.startY >= 10 && e.endY >= 38));
+  assert.ok(a.confetti.every((c) => c.startY >= 16 && c.endY >= 18));
+
+  const laugh = generateCheerParticles('ch_102', 'laugh');
+  assert.equal(laugh.emojis.length, 6);
+  assert.equal(laugh.confetti.length, 10);
 });
 
 test('appendCheerEvent keeps bounded list and prevents duplicate ids while removeCheerEvent removes expired item', () => {

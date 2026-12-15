@@ -24,9 +24,9 @@ import { playBannerSound, playCheerSound, unlockCheerAudio } from '../utils/chee
 import {
   appendCheerEvent,
   getBannerThemeMeta,
-  getCheerMeta,
   removeCheerEvent,
 } from '../utils/cheers';
+import { StageCheerBurst } from './StageCheerBurst';
 import { YouTubeStagePlayer } from './YouTubeStagePlayer';
 
 interface TvStageViewProps {
@@ -73,7 +73,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
     setCheers((prev) => appendCheerEvent(prev, cheer, 6));
     window.setTimeout(() => {
       setCheers((prev) => removeCheerEvent(prev, cheer.id));
-    }, 3400);
+    }, 3800);
   }, []);
 
   const handleIncomingBanner = useCallback((banner: BannerEvent) => {
@@ -808,36 +808,8 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
         </AnimatePresence>
       </div>
 
-      {/* Floating Remote Cheers Overlay (visible over both idle stage and active Video Player) */}
-      <div
-        data-testid="tv-cheers-overlay"
-        aria-live="polite"
-        className={`pointer-events-none fixed left-6 z-[10005] flex flex-col items-start gap-2.5 transition-all duration-300 ${
-          isToolbarShown ? 'bottom-20' : 'bottom-8'
-        }`}
-      >
-        <AnimatePresence>
-          {cheers.map((c) => {
-            const info = getCheerMeta(c.kind);
-            return (
-              <motion.div
-                key={c.id}
-                data-testid="tv-cheer-item"
-                initial={{ opacity: 0, y: 28, scale: 0.88 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -24, scale: 0.92 }}
-                transition={{ type: 'spring', stiffness: 420, damping: 26 }}
-                className="bg-[#131620]/92 backdrop-blur-md border border-amber-500/45 text-white px-5 py-2.5 rounded-2xl text-base font-semibold shadow-2xl flex items-center gap-3"
-              >
-                <span className="text-2xl leading-none">{info.emoji}</span>
-                <span>
-                  <span className="text-amber-400">{c.sender}</span>: {info.label}
-                </span>
-              </motion.div>
-            );
-          })}
-        </AnimatePresence>
-      </div>
+      {/* Floating Stage Cheers Overlay (top-center pill + floating emojis/confetti over TV stage) */}
+      <StageCheerBurst cheers={cheers} />
     </div>
   );
 }

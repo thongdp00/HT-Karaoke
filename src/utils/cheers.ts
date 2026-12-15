@@ -3,6 +3,34 @@ import type { BannerTheme, CheerEvent } from '../types/karaoke';
 export interface CheerMeta {
   emoji: string;
   label: string;
+  particleEmojis: string[];
+  confetti: boolean;
+}
+
+export interface CheerEmojiParticle {
+  id: string;
+  emoji: string;
+  startX: number;
+  endX: number;
+  startY: number;
+  endY: number;
+  rotateFrom: number;
+  rotateTo: number;
+  scale: number;
+  delay: number;
+}
+
+export interface CheerConfettiPiece {
+  id: string;
+  color: string;
+  startX: number;
+  endX: number;
+  startY: number;
+  endY: number;
+  rotate: number;
+  width: number;
+  height: number;
+  delay: number;
 }
 
 export interface BannerPreset {
@@ -20,15 +48,127 @@ export interface BannerThemeMeta {
 }
 
 export const CHEER_DISPLAY: Record<CheerEvent['kind'], CheerMeta> = {
-  applause: { emoji: '👏', label: 'Vỗ tay' },
-  cheer: { emoji: '📣', label: 'Cổ vũ' },
-  laugh: { emoji: '😂', label: 'Haha!' },
-  awesome: { emoji: '🌟', label: 'Quá đỉnh!' },
-  fire: { emoji: '🔥', label: 'Quá cháy!' },
-  dj_horn: { emoji: '📯', label: 'Còi DJ!' },
-  heart: { emoji: '❤️', label: 'Tuyệt vời!' },
-  encore: { emoji: '🎤', label: 'Hát thêm bài nữa!' },
+  applause: {
+    emoji: '👏',
+    label: 'Vỗ Tay Rần Rần!',
+    particleEmojis: ['👏', '👏', '✨', '👏', '👏', '🌟'],
+    confetti: true,
+  },
+  cheer: {
+    emoji: '🎉',
+    label: 'Reo Hò Cuồng Nhiệt!',
+    particleEmojis: ['🎉', '🎉', '🥳', '🎉', '🎉', '✨'],
+    confetti: true,
+  },
+  laugh: {
+    emoji: '😂',
+    label: 'Cười Nghiêng Ngả!',
+    particleEmojis: ['😂', '😂', '🤣', '😂', '😂', '😆'],
+    confetti: false,
+  },
+  awesome: {
+    emoji: '🌟',
+    label: 'Quá Đỉnh Luôn!',
+    particleEmojis: ['🌟', '🌟', '✨', '🌟', '🌟', '🤩'],
+    confetti: true,
+  },
+  fire: {
+    emoji: '🔥',
+    label: 'Quá Cháy Sân Khấu!',
+    particleEmojis: ['🔥', '🔥', '💥', '🔥', '🔥', '⚡'],
+    confetti: true,
+  },
+  dj_horn: {
+    emoji: '🎺',
+    label: 'Còi Hơi DJ Quẩy Lên!',
+    particleEmojis: ['🎺', '🎺', '🎶', '🎺', '🎺', '✨'],
+    confetti: true,
+  },
+  heart: {
+    emoji: '❤️',
+    label: 'Thả Tim Ngập Tràn!',
+    particleEmojis: ['❤️', '❤️', '💖', '❤️', '❤️', '💕'],
+    confetti: false,
+  },
+  encore: {
+    emoji: '🎤',
+    label: 'Hát Thêm Bài Nữa!',
+    particleEmojis: ['🎤', '🎤', '🎵', '🎤', '🎤', '🌟'],
+    confetti: true,
+  },
 };
+
+const CONFETTI_COLORS = [
+  '#F43F5E',
+  '#F59E0B',
+  '#06B6D4',
+  '#10B981',
+  '#EC4899',
+  '#A855F7',
+  '#FACC15',
+];
+
+function hashSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function nextRand(state: { s: number }): number {
+  state.s = (Math.imul(state.s, 1664525) + 1013904223) >>> 0;
+  return state.s / 4294967296;
+}
+
+export function generateCheerParticles(
+  cheerId: string,
+  kind: CheerEvent['kind']
+): {
+  emojis: CheerEmojiParticle[];
+  confetti: CheerConfettiPiece[];
+} {
+  const meta = getCheerMeta(kind);
+  const rng = { s: hashSeed(`${cheerId}:${kind}`) };
+
+  const emojis: CheerEmojiParticle[] = Array.from({ length: 6 }).map((_, idx) => {
+    const lane = -205 + idx * 82 + (nextRand(rng) * 28 - 14);
+    const drift = (nextRand(rng) - 0.5) * 44;
+    return {
+      id: `${cheerId}_em_${idx}`,
+      emoji: meta.particleEmojis[idx % meta.particleEmojis.length],
+      startX: lane * 0.4,
+      endX: lane + drift,
+      startY: 10 + nextRand(rng) * 20,
+      endY: 38 + nextRand(rng) * 76,
+      rotateFrom: -22 + nextRand(rng) * 44,
+      rotateTo: -26 + nextRand(rng) * 52,
+      scale: 0.96 + nextRand(rng) * 0.3,
+      delay: idx * 0.04,
+    };
+  });
+
+  const confettiCount = meta.confetti ? 24 : 10;
+  const confetti: CheerConfettiPiece[] = Array.from({ length: confettiCount }).map((_, idx) => {
+    const angle = (idx / confettiCount) * Math.PI * 2 + nextRand(rng) * 0.35;
+    const radius = 100 + nextRand(rng) * 190;
+    return {
+      id: `${cheerId}_cf_${idx}`,
+      color: CONFETTI_COLORS[idx % CONFETTI_COLORS.length],
+      startX: (nextRand(rng) - 0.5) * 110,
+      endX: Math.cos(angle) * radius,
+      startY: 16 + nextRand(rng) * 22,
+      endY: 18 + Math.abs(Math.sin(angle)) * radius * 0.58 + nextRand(rng) * 32,
+      rotate: Math.round(nextRand(rng) * 540 - 270),
+      width: meta.confetti ? 7 + Math.round(nextRand(rng) * 5) : 7,
+      height: meta.confetti ? 11 + Math.round(nextRand(rng) * 7) : 7,
+      delay: nextRand(rng) * 0.1,
+    };
+  });
+
+  return { emojis, confetti };
+}
 
 export const BANNER_PRESETS: BannerPreset[] = [
   {
