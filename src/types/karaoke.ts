@@ -88,10 +88,13 @@ export type ClientMessage =
   | { type: 'player:progress'; currentTime: number; duration: number; playbackState?: PlaybackStatus }
   | { type: 'player:ended' }
   | { type: 'stage:cheer'; kind: CheerEvent['kind']; sender?: string }
-  | { type: 'stage:banner'; theme: BannerTheme; text: string; sender?: string };
+  | { type: 'stage:banner'; theme: BannerTheme; text: string; sender?: string }
+  | { type: 'ping'; ts?: number };
 
 export type ServerMessage =
   | { type: 'room:state'; state: RoomState }
+  | { type: 'player:tick'; roomCode: string; currentTime: number; duration: number; playbackState?: PlaybackStatus }
   | { type: 'stage:cheer'; cheer: CheerEvent }
   | { type: 'stage:banner'; banner: BannerEvent }
+  | { type: 'pong'; ts?: number }
   | { type: 'error'; message: string };

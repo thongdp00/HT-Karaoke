@@ -2,6 +2,7 @@ import express from 'express';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import zlib from 'zlib';
 import { WebSocketServer, WebSocket } from 'ws';
 import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
@@ -32,6 +33,7 @@ import {
   sanitizeBannerText,
 } from './src/utils/cheers.ts';
 import { deduplicateRemotes, normalizeRoomCode } from './src/utils/deviceIdentity.ts';
+import { shouldBroadcastProgress } from './src/utils/networkResilience.ts';
 
 dotenv.config();
 
@@ -138,6 +140,24 @@ const CURATED_CATALOG: Record<string, YouTubeSong[]> = {
       thumbnail: 'https://i.ytimg.com/vi/rtOvBOyX00o/hqdefault.jpg',
     },
   ],
+  remix: [
+    {
+      videoId: 'UqKVL56IJB8',
+      title: 'Cắt Đôi Nỗi Sầu - Tăng Duy Tân (Karaoke Remix)',
+      channel: 'KTV Pro Beat',
+      duration: '3:18',
+      views: '7.1M lượt xem',
+      thumbnail: 'https://i.ytimg.com/vi/UqKVL56IJB8/hqdefault.jpg',
+    },
+    {
+      videoId: 'knW7-x7Y7RE',
+      title: 'Hãy Trao Cho Anh - Sơn Tùng M-TP (Karaoke Remix)',
+      channel: 'V-Pop Karaoke Studio',
+      duration: '4:06',
+      views: '8.1M lượt xem',
+      thumbnail: 'https://i.ytimg.com/vi/knW7-x7Y7RE/hqdefault.jpg',
+    },
+  ],
   international: [
     {
       videoId: '450p7goxZqg',
@@ -166,10 +186,32 @@ const CURATED_CATALOG: Record<string, YouTubeSong[]> = {
   ],
 };
 
-// Simple in-memory search, SponsorBlock & asset caches
+// Simple in-memory search, SponsorBlock & asset caches + request coalescing
 const searchCache = new Map<string, { expiresAt: number; items: YouTubeSong[] }>();
+const inFlightSearches = new Map<string, Promise<YouTubeSong[]>>();
 const sponsorBlockCache = new Map<string, { expiresAt: number; segments: SponsorBlockSegment[] }>();
 const assetCache = new Map<string, { expiresAt: number; body: string; contentType: string }>();
+
+function sendCompressedJson(req: express.Request, res: express.Response, payload: unknown, maxAgeSec = 0) {
+  const json = JSON.stringify(payload);
+  if (maxAgeSec > 0) {
+    res.setHeader('Cache-Control', `public, max-age=${maxAgeSec}, stale-while-revalidate=${maxAgeSec * 2}`);
+  }
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (json.length >= 1024 && /\bgzip\b/i.test(acceptEncoding)) {
+    zlib.gzip(Buffer.from(json), (err, compressed) => {
+      if (err) {
+        res.type('application/json; charset=utf-8').send(json);
+        return;
+      }
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.type('application/json; charset=utf-8').send(compressed);
+    });
+    return;
+  }
+  res.type('application/json; charset=utf-8').send(json);
+}
 
 function getRequestOrigin(req: express.Request): string {
   const hostHeader = String(req.headers['x-forwarded-host'] || req.get('host') || `localhost:${PORT}`)
@@ -296,6 +338,20 @@ async function searchYouTubeLive(query: string, karaokeOnly: boolean): Promise<Y
   if (cached && cached.expiresAt > Date.now()) {
     return cached.items;
   }
+
+  const existingInFlight = inFlightSearches.get(cacheKey);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const job = executeYouTubeSearch(cleanQuery, finalQuery, cacheKey).finally(() => {
+    inFlightSearches.delete(cacheKey);
+  });
+  inFlightSearches.set(cacheKey, job);
+  return job;
+}
+
+async function executeYouTubeSearch(cleanQuery: string, finalQuery: string, cacheKey: string): Promise<YouTubeSong[]> {
 
   // 1. If a direct YouTube URL or videoId was pasted, resolve it via oEmbed
   const directId = extractYoutubeVideoId(cleanQuery);
@@ -482,6 +538,7 @@ interface ClientMeta {
   name: string;
   deviceType: string;
   joinedAt: number;
+  isAlive: boolean;
 }
 
 const rooms = new Map<string, RoomState>();
@@ -555,6 +612,18 @@ function syncPresence(roomCode: string) {
   room.remotes = deduplicateRemotes(rawRemotes);
 }
 
+const MAX_WS_BUFFERED_BYTES = 65536;
+
+function safeWsSend(ws: WebSocket, serialized: string) {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  if (ws.bufferedAmount > MAX_WS_BUFFERED_BYTES) return;
+  try {
+    ws.send(serialized);
+  } catch {
+    // Ignore closed/broken socket writes
+  }
+}
+
 function broadcastRoomState(roomCode: string) {
   const room = rooms.get(roomCode);
   const clients = roomClients.get(roomCode);
@@ -562,9 +631,7 @@ function broadcastRoomState(roomCode: string) {
   const payload: ServerMessage = { type: 'room:state', state: room };
   const serialized = JSON.stringify(payload);
   for (const c of clients) {
-    if (c.ws.readyState === WebSocket.OPEN) {
-      c.ws.send(serialized);
-    }
+    safeWsSend(c.ws, serialized);
   }
 }
 
@@ -573,8 +640,8 @@ function broadcastToRole(roomCode: string, targetRole: ClientRole | 'all', msg: 
   if (!clients) return;
   const serialized = JSON.stringify(msg);
   for (const c of clients) {
-    if (c.ws.readyState === WebSocket.OPEN && (targetRole === 'all' || c.role === targetRole)) {
-      c.ws.send(serialized);
+    if (targetRole === 'all' || c.role === targetRole) {
+      safeWsSend(c.ws, serialized);
     }
   }
 }
@@ -854,16 +921,16 @@ async function startServer() {
     res.json({ ok: true, rooms: rooms.size });
   });
 
-  // Live Search API
+  // Live Search API (gzip-compressed + edge/browser short cache)
   const handleSearch = async (req: express.Request, res: express.Response) => {
     const q = String(req.query.q || '').trim();
     const karaokeOnly = req.query.karaokeOnly !== 'false';
     if (!q) {
-      return res.json({ items: CURATED_CATALOG.trending, query: '' });
+      return sendCompressedJson(req, res, { items: CURATED_CATALOG.trending, query: '' }, 60);
     }
     try {
       const items = await searchYouTubeLive(q, karaokeOnly);
-      return res.json({ items, query: q });
+      return sendCompressedJson(req, res, { items, query: q }, 120);
     } catch (err) {
       console.error('Search error:', err);
       return res.status(500).json({ error: 'Không thể tìm kiếm bài hát trên YouTube lúc này.' });
@@ -872,7 +939,7 @@ async function startServer() {
   app.get('/api/youtube/search', handleSearch);
   app.get('/api/tizentube/search', handleSearch);
 
-  // Category Catalog API
+  // Category Catalog API (gzip-compressed + cached)
   const handleCatalog = async (req: express.Request, res: express.Response) => {
     const category = String(req.query.category || 'trending');
     const queryMap: Record<string, string> = {
@@ -885,10 +952,10 @@ async function startServer() {
     const searchQuery = queryMap[category] || queryMap.trending;
     try {
       const items = await searchYouTubeLive(searchQuery, false);
-      return res.json({ category, items });
+      return sendCompressedJson(req, res, { category, items }, 180);
     } catch {
       const fallback = CURATED_CATALOG[category] || CURATED_CATALOG.trending;
-      return res.json({ category, items: fallback });
+      return sendCompressedJson(req, res, { category, items: fallback }, 60);
     }
   };
   app.get('/api/youtube/catalog', handleCatalog);
@@ -918,16 +985,61 @@ async function startServer() {
 
   // Create HTTP server so Express & WebSocket share port 3000
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: false });
+
+  // Server-side heartbeat prunes half-open zombie connections from dropped Wi-Fi
+  const wsHeartbeatTimer = setInterval(() => {
+    for (const clients of roomClients.values()) {
+      for (const meta of Array.from(clients)) {
+        if (!meta.isAlive) {
+          clients.delete(meta);
+          try {
+            meta.ws.terminate();
+          } catch {
+            // ignore
+          }
+          syncPresence(meta.roomCode);
+          broadcastRoomState(meta.roomCode);
+          continue;
+        }
+        meta.isAlive = false;
+        if (meta.ws.readyState === WebSocket.OPEN) {
+          try {
+            meta.ws.ping();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+  }, 20000);
+
+  wss.on('close', () => {
+    clearInterval(wsHeartbeatTimer);
+  });
 
   wss.on('connection', (ws) => {
     let clientMeta: ClientMeta | null = null;
 
+    ws.on('pong', () => {
+      if (clientMeta) {
+        clientMeta.isAlive = true;
+      }
+    });
+
     ws.on('message', (rawData) => {
+      if (clientMeta) {
+        clientMeta.isAlive = true;
+      }
       let msg: ClientMessage;
       try {
         msg = JSON.parse(rawData.toString()) as ClientMessage;
       } catch {
+        return;
+      }
+
+      if (msg.type === 'ping') {
+        safeWsSend(ws, JSON.stringify({ type: 'pong', ts: msg.ts } satisfies ServerMessage));
         return;
       }
 
@@ -986,6 +1098,7 @@ async function startServer() {
             (msg.role === 'tv' ? 'Android TV' : `Điện thoại ${uniqueRemoteCount + 1}`),
           deviceType: cleanDeviceType,
           joinedAt: Date.now(),
+          isAlive: true,
         };
         targetSet.add(clientMeta);
         syncPresence(room.roomCode);
@@ -1099,12 +1212,30 @@ async function startServer() {
 
         case 'player:progress': {
           if (!room.currentSong) break;
+          const prevSnapshot = {
+            currentTime: room.currentTime,
+            duration: room.duration,
+            playbackState: room.playbackState,
+          };
+          const nextSnapshot = {
+            currentTime: msg.currentTime,
+            duration: msg.duration,
+            playbackState: msg.playbackState || room.playbackState,
+          };
           room.currentTime = msg.currentTime;
           room.duration = msg.duration;
           if (msg.playbackState) {
             room.playbackState = msg.playbackState;
           }
-          broadcastRoomState(room.roomCode);
+          if (shouldBroadcastProgress(prevSnapshot, nextSnapshot)) {
+            broadcastToRole(room.roomCode, 'remote', {
+              type: 'player:tick',
+              roomCode: room.roomCode,
+              currentTime: room.currentTime,
+              duration: room.duration,
+              playbackState: room.playbackState,
+            });
+          }
           break;
         }
 

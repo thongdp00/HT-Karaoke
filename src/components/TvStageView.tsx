@@ -29,6 +29,7 @@ import {
   getBannerThemeMeta,
   removeCheerEvent,
 } from '../utils/cheers';
+import { isLowEndDeviceProfile } from '../utils/networkResilience';
 import { StageCheerBurst } from './StageCheerBurst';
 import { preloadYouTubeIframeAPI, YouTubeStagePlayer } from './YouTubeStagePlayer';
 
@@ -61,6 +62,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
   const [seekPreviewTime, setSeekPreviewTime] = useState<number | null>(null);
+  const isLowEndDevice = useMemo(() => isLowEndDeviceProfile(), []);
 
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const prevSongIdRef = useRef<string | null>(null);
@@ -70,6 +72,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
   const hideToolbarTimerRef = useRef<number | null>(null);
   const seekPreviewTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
+  const displayedTimeRef = useRef(0);
 
   const handleIncomingCheer = useCallback((cheer: CheerEvent) => {
     playCheerSound(cheer.kind);
@@ -119,6 +122,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
     : seekPreviewTime !== null
       ? seekPreviewTime
       : currentTime;
+  displayedTimeRef.current = displayedTime;
 
   const enterBrowserFullscreen = useCallback(async () => {
     const target = stageContainerRef.current ?? document.documentElement;
@@ -319,12 +323,12 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
       } else if (e.key === 'ArrowLeft' || e.key === 'MediaRewind') {
         if (currentSong) {
           e.preventDefault();
-          commitSeek(displayedTime - 15);
+          commitSeek(displayedTimeRef.current - 15);
         }
       } else if (e.key === 'ArrowRight' || e.key === 'MediaFastForward') {
         if (currentSong) {
           e.preventDefault();
-          commitSeek(displayedTime + 15);
+          commitSeek(displayedTimeRef.current + 15);
         }
       } else if (e.key === 'm' || e.key === 'M') {
         sendMessage({ type: 'player:command', command: 'mute' });
@@ -341,7 +345,6 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
     shouldAutoHideToolbar,
     revealToolbar,
     currentSong,
-    displayedTime,
     commitSeek,
   ]);
 
@@ -377,7 +380,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
     >
       {/* Top Bar (only shown on idle screen before a song is selected) */}
       {!hasActiveSong && (
-        <header className="flex items-center justify-between gap-8 px-6 lg:px-8 h-16 border-b border-white/[0.08] bg-[#0D0F17]/95 backdrop-blur-md shrink-0 z-20">
+        <header className="flex items-center justify-between gap-8 px-6 lg:px-8 h-16 border-b border-white/[0.08] bg-[#0D0F17] shrink-0 z-20">
           <div className="flex items-center gap-3 font-display text-xl font-bold tracking-tight text-white whitespace-nowrap shrink-0">
             <img
               src={LOGO_URL}
@@ -401,6 +404,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
               volume={volume}
               isMuted={isMuted}
               hasUserInteracted={hasUserInteracted}
+              isLowEndDevice={isLowEndDevice}
               seekRequest={roomState?.seekRequest || null}
               replaySeq={roomState?.replaySeq || 0}
               onProgress={(cur, dur, st) => {
@@ -501,7 +505,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
         <div
           className={`${
             shouldAutoHideToolbar ? 'fixed bottom-0 left-0 right-0 z-[10000]' : 'shrink-0 z-20'
-          } h-16 px-4 sm:px-6 bg-[#0D0F17]/90 backdrop-blur-md border-t border-white/[0.08] flex items-center justify-between gap-3 sm:gap-4 transition-all duration-300 ${
+          } h-16 px-4 sm:px-6 bg-[#0D0F17]/96 border-t border-white/[0.08] flex items-center justify-between gap-3 sm:gap-4 transition-all duration-300 ${
             isToolbarShown ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-full pointer-events-none'
           }`}
         >
@@ -684,7 +688,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12 }}
-            className="fixed bottom-20 right-4 lg:right-6 z-[10010] w-[calc(100vw-2rem)] max-w-sm bg-[#131620]/96 backdrop-blur-md border border-white/12 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[65vh]"
+            className="fixed bottom-20 right-4 lg:right-6 z-[10010] w-[calc(100vw-2rem)] max-w-sm bg-[#131620] border border-white/12 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[65vh]"
           >
             <div className="p-4 border-b border-white/[0.08] flex items-center justify-between">
               <div>
@@ -739,6 +743,8 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
                     <img
                       src={item.thumbnail}
                       alt={item.title}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-14 h-9 rounded-md object-cover bg-slate-800 shrink-0"
                     />
@@ -771,7 +777,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[10020] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[10020] bg-black/82 flex items-center justify-center p-4"
             onClick={() => setShowQrModal(false)}
           >
             <div
@@ -877,7 +883,7 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
       </div>
 
       {/* Floating Stage Cheers Overlay (top-center pill + floating emojis/confetti over TV stage) */}
-      <StageCheerBurst cheers={cheers} />
+      <StageCheerBurst cheers={cheers} liteMode={isLowEndDevice} />
     </div>
   );
 }

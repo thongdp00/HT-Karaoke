@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpToLine,
   FastForward,
@@ -39,6 +39,11 @@ import {
   SINGER_NAME_STORAGE_KEY,
   type RemoteLastRoom,
 } from '../utils/deviceIdentity';
+import {
+  fetchJsonWithRetry,
+  isLowEndDeviceProfile,
+  SongListCache,
+} from '../utils/networkResilience';
 import { getSponsorCategoryMeta } from '../utils/youtubeEmbedProxy';
 import { SponsorTimelineOverlay } from './SponsorTimelineOverlay';
 
@@ -80,6 +85,7 @@ const CATEGORIES = [
 ] as const;
 
 const LOGO_URL = '/assets/aistudio/HT_Karaoke_fa08a42c.webp';
+const songCatalogCache = new SongListCache({ ttlMs: 15 * 60 * 1000, maxEntries: 30 });
 
 function formatSeconds(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return '0:00';
@@ -116,11 +122,14 @@ export function MobileRemoteView({
   const [query, setQuery] = useState('');
   const [karaokeOnly, setKaraokeOnly] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState<string>('trending');
+  const [categoryTrigger, setCategoryTrigger] = useState(0);
   const [results, setResults] = useState<YouTubeSong[]>([]);
   const [loading, setLoading] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const isLowEndDevice = useMemo(() => isLowEndDeviceProfile(), []);
+  const activeSongFetchAbortRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const latestTranscriptRef = useRef('');
   const pauseTimerRef = useRef<number | null>(null);
@@ -205,14 +214,10 @@ export function MobileRemoteView({
       setIsVerifyingRoom(true);
       setRoomInputError(null);
       try {
-        const res = await fetch(`/api/rooms/${encodeURIComponent(cleaned)}/status`, {
-          signal: AbortSignal.timeout(4500),
-        });
-        if (!res.ok) {
-          setRoomInputError('Không thể kiểm tra phòng TV lúc này. Vui lòng thử lại.');
-          return;
-        }
-        const data = (await res.json()) as { tvConnected?: boolean };
+        const data = await fetchJsonWithRetry<{ tvConnected?: boolean }>(
+          `/api/rooms/${encodeURIComponent(cleaned)}/status`,
+          { retries: 1, timeoutMs: 4000 }
+        );
         if (!data.tvConnected) {
           setRoomInputError(
             `Không tìm thấy TV đang mở ở phòng ${cleaned}. Hãy kiểm tra lại mã hiển thị trên góc màn hình TV.`
@@ -258,45 +263,98 @@ export function MobileRemoteView({
     [connected, roomCode, roomState, sendMessage, showToast, singerName]
   );
 
-  // Load initial YouTube catalog
+  // Load initial YouTube catalog with stale-while-revalidate cache & AbortController
   useEffect(() => {
     let active = true;
-    const load = async () => {
+    activeSongFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeSongFetchAbortRef.current = controller;
+
+    const cacheKey = `cat:${selectedCategory}`;
+    const cached = songCatalogCache.get(cacheKey);
+    if (cached && cached.items.length > 0) {
+      setResults(cached.items);
+      setLoading(false);
+      if (cached.isFresh) {
+        return () => {
+          active = false;
+          controller.abort();
+        };
+      }
+    } else {
       setLoading(true);
+    }
+
+    const load = async () => {
       try {
-        const res = await fetch(`/api/youtube/catalog?category=${encodeURIComponent(selectedCategory)}`);
-        if (res.ok) {
-          const data = (await res.json()) as { items: YouTubeSong[] };
-          if (active) setResults(data.items || []);
+        const data = await fetchJsonWithRetry<{ items: YouTubeSong[] }>(
+          `/api/youtube/catalog?category=${encodeURIComponent(selectedCategory)}`,
+          { retries: 2, timeoutMs: 5500, signal: controller.signal }
+        );
+        if (!active) return;
+        const items = data.items || [];
+        if (items.length > 0) {
+          songCatalogCache.set(cacheKey, items);
+        }
+        setResults(items);
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError' || !active) return;
+        if (!cached) {
+          showToast('Mạng yếu, đang giữ danh sách hiện tại.');
         }
       } finally {
         if (active) setLoading(false);
       }
     };
-    load();
+    void load();
+
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [selectedCategory]);
+  }, [selectedCategory, categoryTrigger, showToast]);
 
   const performSearch = useCallback(
     async (rawQuery: string) => {
       const q = rawQuery.trim();
       if (!q) return;
-      setLoading(true);
-      try {
-        const res = await fetch(
-          `/api/youtube/search?q=${encodeURIComponent(q)}&karaokeOnly=${karaokeOnly ? 'true' : 'false'}`,
-          { signal: AbortSignal.timeout(6500) }
-        );
-        if (res.ok) {
-          const data = (await res.json()) as { items: YouTubeSong[] };
-          setResults(data.items || []);
-        }
-      } catch {
-        showToast('Tìm kiếm chậm, vui lòng thử lại.');
-      } finally {
+
+      activeSongFetchAbortRef.current?.abort();
+      const controller = new AbortController();
+      activeSongFetchAbortRef.current = controller;
+
+      const cacheKey = `search:${karaokeOnly ? 'k' : 'a'}:${q.toLowerCase()}`;
+      const cached = songCatalogCache.get(cacheKey);
+      if (cached && cached.items.length > 0) {
+        setResults(cached.items);
         setLoading(false);
+        if (cached.isFresh) {
+          return;
+        }
+      } else {
+        setLoading(true);
+      }
+
+      try {
+        const data = await fetchJsonWithRetry<{ items: YouTubeSong[] }>(
+          `/api/youtube/search?q=${encodeURIComponent(q)}&karaokeOnly=${karaokeOnly ? 'true' : 'false'}`,
+          { retries: 2, timeoutMs: 6500, signal: controller.signal }
+        );
+        if (controller.signal.aborted) return;
+        const items = data.items || [];
+        if (items.length > 0) {
+          songCatalogCache.set(cacheKey, items);
+        }
+        setResults(items);
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        if (!cached) {
+          showToast('Tìm kiếm chậm do mạng yếu, vui lòng thử lại.');
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     },
     [karaokeOnly, showToast]
@@ -523,7 +581,11 @@ export function MobileRemoteView({
   return (
     <div className="min-h-screen w-full bg-[#090A0F] text-[#F4F3EF] flex flex-col">
       {/* Compact Sticky Mobile Top Bar (52px) */}
-      <header className="sticky top-0 z-30 h-14 px-4 bg-[#0D0F17]/95 backdrop-blur-md border-b border-white/[0.08] flex items-center justify-between gap-3">
+      <header
+        className={`sticky top-0 z-30 h-14 px-4 border-b border-white/[0.08] flex items-center justify-between gap-3 ${
+          isLowEndDevice ? 'bg-[#0D0F17]' : 'bg-[#0D0F17]/95 backdrop-blur-md'
+        }`}
+      >
         <div className="flex items-center gap-2.5 min-w-0">
           <img
             src={LOGO_URL}
@@ -607,7 +669,9 @@ export function MobileRemoteView({
       {showRoomJoin && (
         <div
           data-testid="remote-room-modal"
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${
+            isLowEndDevice ? 'bg-black/85' : 'bg-black/75 backdrop-blur-sm'
+          }`}
           onClick={() => {
             if (!isVerifyingRoom) setShowRoomJoin(false);
           }}
@@ -765,7 +829,10 @@ export function MobileRemoteView({
                   <button
                     key={cat.id}
                     type="button"
-                    onClick={() => setSelectedCategory(cat.id)}
+                    onClick={() => {
+                      setSelectedCategory(cat.id);
+                      setCategoryTrigger((v) => v + 1);
+                    }}
                     className={`min-h-[40px] px-3.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       selectedCategory === cat.id
                         ? 'bg-amber-500 text-slate-950 font-semibold'
@@ -809,6 +876,8 @@ export function MobileRemoteView({
                         <img
                           src={song.thumbnail}
                           alt={song.title}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
@@ -958,6 +1027,8 @@ export function MobileRemoteView({
                     <img
                       src={item.thumbnail}
                       alt={item.title}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-16 h-11 rounded-lg object-cover bg-slate-900 shrink-0"
                     />
@@ -1017,6 +1088,8 @@ export function MobileRemoteView({
                   <img
                     src={currentSong.thumbnail}
                     alt={currentSong.title}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-14 h-10 rounded-lg object-cover bg-slate-800 shrink-0"
                   />
@@ -1241,7 +1314,11 @@ export function MobileRemoteView({
       )}
 
       {/* Fixed Bottom Dock: Toolbar (Tìm bài, Hàng chờ, Điều khiển) above Playback & Seek Controls */}
-      <div className="fixed bottom-0 left-0 right-0 z-40 bg-[#0D0F17]/96 backdrop-blur-md border-t border-white/[0.08]">
+      <div
+        className={`fixed bottom-0 left-0 right-0 z-40 border-t border-white/[0.08] ${
+          isLowEndDevice ? 'bg-[#0D0F17]' : 'bg-[#0D0F17]/96 backdrop-blur-md'
+        }`}
+      >
         {/* Row 1: Navigation Toolbar */}
         <nav className="h-12 grid grid-cols-3 items-center border-b border-white/[0.06] max-w-5xl mx-auto">
           <button

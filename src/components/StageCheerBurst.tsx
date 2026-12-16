@@ -5,14 +5,27 @@ import { generateCheerParticles, getCheerMeta } from '../utils/cheers';
 
 interface StageCheerBurstProps {
   cheers: CheerEvent[];
+  liteMode?: boolean;
 }
 
-function CheerBurstItem({ cheer, isLatest }: { cheer: CheerEvent; isLatest: boolean }) {
+function CheerBurstItem({
+  cheer,
+  isLatest,
+  liteMode = false,
+}: {
+  cheer: CheerEvent;
+  isLatest: boolean;
+  liteMode?: boolean;
+}) {
   const meta = getCheerMeta(cheer.kind);
-  const particles = useMemo(
-    () => generateCheerParticles(cheer.id, cheer.kind),
-    [cheer.id, cheer.kind]
-  );
+  const particles = useMemo(() => {
+    const generated = generateCheerParticles(cheer.id, cheer.kind);
+    if (!liteMode) return generated;
+    return {
+      confetti: generated.confetti.slice(0, 5),
+      emojis: generated.emojis.slice(0, 4),
+    };
+  }, [cheer.id, cheer.kind, liteMode]);
 
   return (
     <div className="relative flex flex-col items-center justify-center">
@@ -22,11 +35,19 @@ function CheerBurstItem({ cheer, isLatest }: { cheer: CheerEvent; isLatest: bool
         initial={{ opacity: 0, y: -18, scale: 0.82 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: -16, scale: 0.9 }}
-        transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-        className="relative z-10 rounded-full border-2 border-amber-200/80 bg-gradient-to-r from-pink-600 via-rose-500 to-amber-500 px-6 py-2.5 shadow-[0_0_28px_rgba(244,63,94,0.72),0_10px_28px_rgba(0,0,0,0.6)] flex items-center gap-2.5 whitespace-nowrap"
+        transition={
+          liteMode
+            ? { duration: 0.2, ease: 'easeOut' }
+            : { type: 'spring', stiffness: 420, damping: 24 }
+        }
+        className={`relative z-10 rounded-full border-2 border-amber-200/80 bg-gradient-to-r from-pink-600 via-rose-500 to-amber-500 px-6 py-2.5 flex items-center gap-2.5 whitespace-nowrap ${
+          liteMode
+            ? 'shadow-lg'
+            : 'shadow-[0_0_28px_rgba(244,63,94,0.72),0_10px_28px_rgba(0,0,0,0.6)]'
+        }`}
       >
-        <span className="text-xl sm:text-2xl leading-none drop-shadow-sm">{meta.emoji}</span>
-        <span className="font-display text-base sm:text-xl font-bold tracking-tight text-white drop-shadow-sm">
+        <span className="text-xl sm:text-2xl leading-none">{meta.emoji}</span>
+        <span className="font-display text-base sm:text-xl font-bold tracking-tight text-white">
           {cheer.sender}: {meta.label}
         </span>
       </motion.div>
@@ -49,7 +70,7 @@ function CheerBurstItem({ cheer, isLatest }: { cheer: CheerEvent; isLatest: bool
                 rotate: [0, piece.rotate],
               }}
               transition={{
-                duration: 3.1,
+                duration: liteMode ? 2.4 : 3.1,
                 times: [0, 0.08, 0.78, 1],
                 delay: piece.delay,
                 ease: [0.16, 0.88, 0.32, 1],
@@ -59,7 +80,7 @@ function CheerBurstItem({ cheer, isLatest }: { cheer: CheerEvent; isLatest: bool
                 width: `${piece.width}px`,
                 height: `${piece.height}px`,
               }}
-              className="absolute rounded-sm shadow-sm"
+              className="absolute rounded-sm will-change-transform"
             />
           ))}
 
@@ -82,12 +103,14 @@ function CheerBurstItem({ cheer, isLatest }: { cheer: CheerEvent; isLatest: bool
                 rotate: [item.rotateFrom, item.rotateTo],
               }}
               transition={{
-                duration: 3.3,
+                duration: liteMode ? 2.6 : 3.3,
                 times: [0, 0.08, 0.8, 1],
                 delay: item.delay,
                 ease: [0.16, 0.92, 0.3, 1],
               }}
-              className="absolute text-5xl sm:text-6xl leading-none select-none drop-shadow-[0_6px_18px_rgba(251,191,36,0.4)]"
+              className={`absolute text-5xl sm:text-6xl leading-none select-none will-change-transform ${
+                liteMode ? '' : 'drop-shadow-[0_6px_18px_rgba(251,191,36,0.4)]'
+              }`}
             >
               {item.emoji}
             </motion.span>
@@ -98,7 +121,7 @@ function CheerBurstItem({ cheer, isLatest }: { cheer: CheerEvent; isLatest: bool
   );
 }
 
-export function StageCheerBurst({ cheers }: StageCheerBurstProps) {
+export function StageCheerBurst({ cheers, liteMode = false }: StageCheerBurstProps) {
   const visible = cheers.slice(-1);
   const latestId = visible.length > 0 ? visible[visible.length - 1].id : null;
 
@@ -110,7 +133,7 @@ export function StageCheerBurst({ cheers }: StageCheerBurstProps) {
     >
       <AnimatePresence mode="popLayout">
         {visible.map((c) => (
-          <CheerBurstItem key={c.id} cheer={c} isLatest={c.id === latestId} />
+          <CheerBurstItem key={c.id} cheer={c} isLatest={c.id === latestId} liteMode={liteMode} />
         ))}
       </AnimatePresence>
     </div>

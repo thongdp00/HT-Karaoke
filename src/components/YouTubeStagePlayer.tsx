@@ -120,6 +120,7 @@ interface YouTubeStagePlayerProps {
   volume: number;
   isMuted: boolean;
   hasUserInteracted?: boolean;
+  isLowEndDevice?: boolean;
   seekRequest: { seq: number; time: number } | null;
   replaySeq: number;
   onProgress: (currentTime: number, duration: number, status?: PlaybackStatus) => void;
@@ -138,6 +139,7 @@ export function YouTubeStagePlayer({
   volume,
   isMuted,
   hasUserInteracted = false,
+  isLowEndDevice = false,
   seekRequest,
   replaySeq,
   onProgress,
@@ -160,6 +162,8 @@ export function YouTubeStagePlayer({
   const lastProgressEmitRef = useRef<number>(0);
   const stuckPlayTicksRef = useRef<number>(0);
   const endingResetTimerRef = useRef<number | null>(null);
+  const switchTimerRef = useRef<number | null>(null);
+  const lastLoadAtRef = useRef<number>(0);
 
   const initialInteracted =
     hasUserInteracted ||
@@ -171,6 +175,7 @@ export function YouTubeStagePlayer({
   const playbackStateRef = useRef(playbackState);
   const volumeRef = useRef(volume);
   const isMutedRef = useRef(isMuted);
+  const isLowEndDeviceRef = useRef(isLowEndDevice);
   const onProgressRef = useRef(onProgress);
   const onEndedRef = useRef(onEnded);
   const onPlaybackErrorRef = useRef(onPlaybackError);
@@ -181,6 +186,7 @@ export function YouTubeStagePlayer({
   playbackStateRef.current = playbackState;
   volumeRef.current = volume;
   isMutedRef.current = isMuted;
+  isLowEndDeviceRef.current = isLowEndDevice;
   onProgressRef.current = onProgress;
   onEndedRef.current = onEnded;
   onPlaybackErrorRef.current = onPlaybackError;
@@ -318,11 +324,11 @@ export function YouTubeStagePlayer({
           onStateChange: (e) => {
             if (!mounted) return;
             const endedState = window.YT?.PlayerState?.ENDED ?? 0;
-            if (e.data === 1 || e.data === 3) {
-              stuckPlayTicksRef.current = 0;
-              disableYouTubeCaptions(e.target);
-            }
-            if (e.data === 1) {
+            if (e.data === 1 || e.data === 3 || e.data === 5) {
+              if (e.data === 1 || e.data === 3) {
+                stuckPlayTicksRef.current = 0;
+                disableYouTubeCaptions(e.target);
+              }
               if (!endedTriggeredRef.current) {
                 if (endingResetTimerRef.current !== null) {
                   window.clearTimeout(endingResetTimerRef.current);
@@ -330,7 +336,8 @@ export function YouTubeStagePlayer({
                 }
                 setIsEndingCover(false);
               }
-            } else if ((e.data === 2 || e.data === 5) && playbackStateRef.current === 'playing' && !endedTriggeredRef.current) {
+            }
+            if ((e.data === 2 || e.data === 5) && playbackStateRef.current === 'playing' && !endedTriggeredRef.current) {
               if (!hasInteractedRef.current && !isMutedRef.current) {
                 policyMutedRef.current = true;
                 e.target.mute();
@@ -365,8 +372,10 @@ export function YouTubeStagePlayer({
       window.ytPlayer = player;
       window.unlockTvAudioAndPlay = (p?: YTPlayer) => unlockTvAudioAndPlay(p, true);
 
+      const pollMs = isLowEndDeviceRef.current ? 400 : 250;
       progressInterval = window.setInterval(() => {
         if (!readyRef.current || !playerRef.current) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
         try {
           const cur = playerRef.current.getCurrentTime() || 0;
           const dur = playerRef.current.getDuration() || 0;
@@ -408,7 +417,7 @@ export function YouTubeStagePlayer({
         } catch {
           // ignore
         }
-      }, 250);
+      }, pollMs);
     });
 
     return () => {
@@ -417,6 +426,7 @@ export function YouTubeStagePlayer({
       if (progressInterval !== null) window.clearInterval(progressInterval);
       if (verifyTimer !== null) window.clearTimeout(verifyTimer);
       if (endingResetTimerRef.current !== null) window.clearTimeout(endingResetTimerRef.current);
+      if (switchTimerRef.current !== null) window.clearTimeout(switchTimerRef.current);
       if (window.ytPlayer === playerRef.current) {
         delete window.ytPlayer;
       }
@@ -450,6 +460,7 @@ export function YouTubeStagePlayer({
   }, [unlockTvAudioAndPlay]);
 
   // Load new video ID or restart when song changes without recreating player
+  // Coalesces rapid consecutive channel/song hops within 160ms so the iframe bridge never stalls
   useEffect(() => {
     if (!readyRef.current || !playerRef.current) return;
     const nextSongKey = songId || videoId;
@@ -461,26 +472,44 @@ export function YouTubeStagePlayer({
       lastSongIdRef.current = nextSongKey;
       lastSeekSeqRef.current = 0;
       endedTriggeredRef.current = false;
+      setIsEndingCover(false);
+
       if (endingResetTimerRef.current !== null) {
         window.clearTimeout(endingResetTimerRef.current);
       }
       endingResetTimerRef.current = window.setTimeout(() => {
         setIsEndingCover(false);
-      }, 2200);
+      }, 1200);
 
-      if (videoChanged) {
-        playerRef.current.loadVideoById(videoId);
-      } else {
-        playerRef.current.seekTo(0, true);
-        playerRef.current.playVideo();
-        setIsEndingCover(false);
+      const applySwitch = (targetVid: string, isVideoChange: boolean) => {
+        if (!readyRef.current || !playerRef.current) return;
+        lastLoadAtRef.current = Date.now();
+        if (isVideoChange) {
+          playerRef.current.loadVideoById(targetVid);
+        } else {
+          playerRef.current.seekTo(0, true);
+          playerRef.current.playVideo();
+        }
+        disableYouTubeCaptions(playerRef.current);
+        if (isMutedRef.current || policyMutedRef.current) {
+          playerRef.current.mute();
+        } else {
+          playerRef.current.unMute();
+        }
+      };
+
+      if (switchTimerRef.current !== null) {
+        window.clearTimeout(switchTimerRef.current);
+        switchTimerRef.current = null;
       }
 
-      disableYouTubeCaptions(playerRef.current);
-      if (isMutedRef.current || policyMutedRef.current) {
-        playerRef.current.mute();
+      if (videoChanged && Date.now() - lastLoadAtRef.current < 160) {
+        switchTimerRef.current = window.setTimeout(() => {
+          switchTimerRef.current = null;
+          applySwitch(latestVideoIdRef.current, true);
+        }, 140);
       } else {
-        playerRef.current.unMute();
+        applySwitch(videoId, videoChanged);
       }
     }
   }, [songId, videoId]);

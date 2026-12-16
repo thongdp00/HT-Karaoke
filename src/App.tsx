@@ -8,6 +8,7 @@ import {
   resolveTvRoomCode,
   type RemoteLastRoom,
 } from './utils/deviceIdentity';
+import { fetchJsonWithRetry } from './utils/networkResilience';
 
 interface InitialAppState {
   mode: 'tv' | 'remote';
@@ -58,13 +59,14 @@ export default function App() {
       return;
     }
     let active = true;
+    const controller = new AbortController();
     const targetCode = initial.lastSavedRoom.roomCode;
 
-    fetch(`/api/rooms/${encodeURIComponent(targetCode)}/status`, {
-      signal: AbortSignal.timeout(4000),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { active?: boolean; tvConnected?: boolean } | null) => {
+    fetchJsonWithRetry<{ active?: boolean; tvConnected?: boolean }>(
+      `/api/rooms/${encodeURIComponent(targetCode)}/status`,
+      { retries: 1, timeoutMs: 3500, signal: controller.signal }
+    )
+      .then((data) => {
         if (!active || manualRoomOverrideRef.current) return;
         if (data && data.tvConnected) {
           setRoomCode(targetCode);
@@ -79,6 +81,7 @@ export default function App() {
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [mode, initial.hasExplicitUrlRoom, initial.lastSavedRoom]);
 

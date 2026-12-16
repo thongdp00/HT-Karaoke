@@ -8,6 +8,7 @@ import type {
   ServerMessage,
 } from '../types/karaoke';
 import { detectDeviceType, getOrCreateDeviceId } from '../utils/deviceIdentity';
+import { computeReconnectDelayMs, enqueuePendingMessage } from '../utils/networkResilience';
 
 interface UseRoomSocketOptions {
   roomCode: string;
@@ -18,6 +19,9 @@ interface UseRoomSocketOptions {
   onCheer?: (c: CheerEvent) => void;
   onBanner?: (b: BannerEvent) => void;
 }
+
+const HEARTBEAT_INTERVAL_MS = 12000;
+const HEARTBEAT_STALE_MS = 25000;
 
 export function useRoomSocket({
   roomCode,
@@ -37,6 +41,9 @@ export function useRoomSocket({
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
+  const heartbeatTimerRef = useRef<number | null>(null);
+  const reconnectAttemptRef = useRef(0);
+  const lastServerActivityAtRef = useRef<number>(Date.now());
   const pendingQueueRef = useRef<ClientMessage[]>([]);
   const activeRoomRef = useRef(roomCode);
   const onCheerRef = useRef(onCheer);
@@ -52,15 +59,22 @@ export function useRoomSocket({
   const sendMessage = useCallback((msg: ClientMessage) => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(msg));
-    } else if (activeRoomRef.current) {
-      pendingQueueRef.current.push(msg);
+      try {
+        ws.send(JSON.stringify(msg));
+        return;
+      } catch {
+        // Fall through to queue on transient socket write failure
+      }
+    }
+    if (activeRoomRef.current) {
+      pendingQueueRef.current = enqueuePendingMessage(pendingQueueRef.current, msg);
     }
   }, []);
 
   useEffect(() => {
     // Clear stale state & queued commands whenever switching rooms or disconnecting
     pendingQueueRef.current = [];
+    reconnectAttemptRef.current = 0;
     setRoomState((prev) => (prev && prev.roomCode === roomCode ? prev : null));
     setConnected(false);
     setError(null);
@@ -71,8 +85,31 @@ export function useRoomSocket({
 
     let cancelled = false;
 
+    const clearTimers = () => {
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      if (heartbeatTimerRef.current !== null) {
+        window.clearInterval(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = null;
+      }
+    };
+
     const connect = () => {
       if (cancelled) return;
+      if (
+        wsRef.current &&
+        (wsRef.current.readyState === WebSocket.OPEN ||
+          wsRef.current.readyState === WebSocket.CONNECTING)
+      ) {
+        return;
+      }
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${protocol}//${window.location.host}/ws`;
       const ws = new WebSocket(wsUrl);
@@ -83,6 +120,8 @@ export function useRoomSocket({
           ws.close();
           return;
         }
+        reconnectAttemptRef.current = 0;
+        lastServerActivityAtRef.current = Date.now();
         setConnected(true);
         setError(null);
         lastJoinedDeviceNameRef.current = deviceNameRef.current;
@@ -100,15 +139,55 @@ export function useRoomSocket({
           const queued = pendingQueueRef.current.shift();
           if (queued) ws.send(JSON.stringify(queued));
         }
+
+        if (heartbeatTimerRef.current !== null) {
+          window.clearInterval(heartbeatTimerRef.current);
+        }
+        heartbeatTimerRef.current = window.setInterval(() => {
+          if (cancelled || wsRef.current !== ws) return;
+          if (ws.readyState !== WebSocket.OPEN) return;
+
+          if (Date.now() - lastServerActivityAtRef.current > HEARTBEAT_STALE_MS) {
+            // Half-open Wi-Fi zombie socket detected -> force close & immediate reconnect
+            try {
+              ws.close();
+            } catch {
+              // ignore
+            }
+            return;
+          }
+
+          try {
+            ws.send(JSON.stringify({ type: 'ping', ts: Date.now() } satisfies ClientMessage));
+          } catch {
+            // ignore
+          }
+        }, HEARTBEAT_INTERVAL_MS);
       };
 
       ws.onmessage = (event) => {
         if (cancelled) return;
+        lastServerActivityAtRef.current = Date.now();
         try {
           const msg = JSON.parse(event.data) as ServerMessage;
-          if (msg.type === 'room:state') {
+          if (msg.type === 'pong') {
+            return;
+          } else if (msg.type === 'room:state') {
             if (msg.state.roomCode === activeRoomRef.current) {
               setRoomState(msg.state);
+            }
+          } else if (msg.type === 'player:tick') {
+            if (msg.roomCode === activeRoomRef.current) {
+              setRoomState((prev) =>
+                prev && prev.roomCode === msg.roomCode
+                  ? {
+                      ...prev,
+                      currentTime: msg.currentTime,
+                      duration: msg.duration || prev.duration,
+                      playbackState: msg.playbackState ?? prev.playbackState,
+                    }
+                  : prev
+              );
             }
           } else if (msg.type === 'stage:cheer') {
             onCheerRef.current?.(msg.cheer);
@@ -123,12 +202,17 @@ export function useRoomSocket({
       };
 
       ws.onclose = () => {
+        if (heartbeatTimerRef.current !== null) {
+          window.clearInterval(heartbeatTimerRef.current);
+          heartbeatTimerRef.current = null;
+        }
         setConnected(false);
         if (wsRef.current === ws) {
           wsRef.current = null;
         }
         if (!cancelled) {
-          reconnectTimerRef.current = window.setTimeout(connect, 1500);
+          const delay = computeReconnectDelayMs(reconnectAttemptRef.current++);
+          reconnectTimerRef.current = window.setTimeout(connect, delay);
         }
       };
 
@@ -139,14 +223,31 @@ export function useRoomSocket({
       };
     };
 
+    const handleNetworkOrResume = () => {
+      if (cancelled || document.hidden) return;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        reconnectAttemptRef.current = 0;
+        connect();
+      } else if (ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: 'ping', ts: Date.now() } satisfies ClientMessage));
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    window.addEventListener('online', handleNetworkOrResume);
+    document.addEventListener('visibilitychange', handleNetworkOrResume);
+
     connect();
 
     return () => {
       cancelled = true;
-      if (reconnectTimerRef.current !== null) {
-        window.clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = null;
-      }
+      clearTimers();
+      window.removeEventListener('online', handleNetworkOrResume);
+      document.removeEventListener('visibilitychange', handleNetworkOrResume);
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
