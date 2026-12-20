@@ -75,83 +75,205 @@ export function computeTimelineMarkers(
   return markers;
 }
 
+export const OVERLAY_HIDE_SELECTORS = [
+  // 2026 YouTube embed outer controls container (sibling of #player)
+  '#player-controls > *:not(yt-player-interstitial-renderer)',
+  'ytm-custom-control',
+  'ytm-watch-player-controls',
+  '.ytmCustomControlHost',
+  '.ytmWatchPlayerControlsHost',
+  '#engagement-panel-wrapper',
+  '#bottom-sheet-wrapper',
+  // Top bar, video title, channel logo & name, chapter title
+  '.ytp-chrome-top',
+  '.ytp-chrome-top-buttons',
+  '.ytp-chrome-bottom',
+  '.ytp-gradient-top',
+  '.ytp-gradient-bottom',
+  '.ytp-title',
+  '.ytp-title-text',
+  '.ytp-title-link',
+  '.ytp-title-subtext',
+  '.ytp-title-beacon',
+  '.ytp-title-notifications',
+  '.ytp-title-channel',
+  '.ytp-title-channel-logo',
+  '.ytp-title-channel-name',
+  '.ytp-title-enable-channel-logo',
+  '.ytp-title-expanded',
+  '.ytp-title-expanded-overlay',
+  '.ytp-title-expanded-heading',
+  '.ytp-title-expanded-title',
+  '.ytp-title-expanded-subtitle',
+  '.ytp-title-fullerscreen-link',
+  '.ytp-hide-fullscreen-title',
+  '.ytp-shorts-title-channel',
+  '.ytp-shorts-title-channel-logo',
+  '.ytp-shorts-title-expanded-heading',
+  '.ytp-shorts-title-expanded-title',
+  '.ytp-chapter-title',
+  // Watch on YouTube, watermark, Share, Watch Later, Copy Link, Overflow
+  '.ytp-watch-later-button',
+  '.ytp-watch-later-icon',
+  '.ytp-watch-later-title',
+  '.ytp-show-watch-later-title',
+  '.ytp-share-button',
+  '.ytp-share-icon',
+  '.ytp-share-panel',
+  '.ytp-show-share-title',
+  '.ytp-copylink-button',
+  '.ytp-copylink-button-visible',
+  '.ytp-copylink-icon',
+  '.ytp-copylink-title',
+  '.ytp-show-copylink-title',
+  '.ytp-overflow-button',
+  '.ytp-overflow-button-visible',
+  '.ytp-overflow-panel',
+  '.ytp-watermark',
+  '.ytp-watermark-small',
+  '.ytp-muted-autoplay-watermark',
+  '.ytp-impression-link',
+  '.ytp-impression-link-logo',
+  '.ytp-impression-link-text',
+  '.ytp-music-impression-link',
+  '.ytp-watch-on-youtube-button',
+  '.ytp-continue-watching-button',
+  '.ytp-more-videos-button-title',
+  '.ytp-youtube-button',
+  // Creator End Screen cards (.ytp-ce-*)
+  '.ytp-ce-element',
+  '.ytp-ce-element-show',
+  '.ytp-ce-element-shadow',
+  '.ytp-ce-shown',
+  '.ytp-ce-force-expand',
+  '.ytp-ce-link',
+  '.ytp-ce-shadow',
+  '.ytp-ce-covering-overlay',
+  '.ytp-ce-expanding-overlay',
+  '.ytp-ce-expanding-overlay-background',
+  '.ytp-ce-expanding-overlay-content',
+  '.ytp-ce-expanding-image',
+  '.ytp-ce-hide-button-container',
+  '.ytp-ce-subscribe-container',
+  '.ytp-ce-subscribe-button',
+  '.ytp-ce-video',
+  '.ytp-ce-playlist',
+  '.ytp-ce-channel',
+  '.ytp-ce-website',
+  '.ytp-ce-merchandise',
+  '.ytp-ce-large-round',
+  '.ytp-ce-medium-round',
+  '.ytp-ce-small-round',
+  '.ytp-ce-top-left-quad',
+  '.ytp-ce-top-right-quad',
+  // Endscreens, fullscreen grid, modern videowall, pause & suggestion overlays
+  '.ytp-endscreen-content',
+  '.ytp-modern-endscreen-content',
+  '.ytp-modern-endscreen-row-0',
+  '.ytp-modern-endscreen-single-item',
+  '.ytp-enable-horizontal-endscreen-shelf',
+  '.html5-endscreen',
+  '.ytp-endscreen-takeover',
+  '.ytp-endscreen-previous',
+  '.ytp-endscreen-next',
+  '.ytp-endscreen-paginate',
+  '.ytp-muted-autoplay-endscreen-overlay',
+  '.ytp-related-on-error-overlay',
+  '.ytp-autonav-endscreen-upnext-container',
+  '.ytp-autonav-endscreen-more-videos',
+  '.ytp-autonav-endscreen-link-container',
+  '.ytp-autonav-endscreen-countdown-overlay',
+  '.ytp-autonav-endscreen-countdown-container',
+  '.ytp-autonav-endscreen-button-container',
+  '.ytp-autonav-endscreen-topbar-container',
+  '.ytp-upnext',
+  '.ytp-watch-again-on-youtube-endscreen-more-videos-container',
+  '.ytp-fullscreen-grid',
+  '.ytp-fullscreen-grid-main-content',
+  '.ytp-fullscreen-grid-stills-container',
+  '.ytp-fullscreen-grid-hover-overlay',
+  '.ytp-fullscreen-grid-header',
+  '.ytp-fullscreen-grid-buttons-container',
+  '.ytp-modern-videowall-still',
+  '.ytp-videowall-still',
+  '.ytp-suggestion-link',
+  '.ytp-suggestion-overlay',
+  '.ytp-suggestion-panel',
+  '.ytp-suggestions',
+  '.ytp-suggestions-container',
+  '.ytp-suggestion-set',
+  '.ytp-suggestion-card-with-margin',
+  '.ytp-related-title',
+  '.ytp-pause-overlay',
+  '.ytp-pause-overlay-container',
+  '.ytp-pause-overlay-backdrop',
+  '.ytp-expand-pause-overlay',
+  '.ytp-scroll-min',
+  '.ytp-related-scroll-container',
+  // Cover thumbnail & play button
+  '.ytp-cued-thumbnail-overlay',
+  '.ytp-cued-thumbnail-overlay-image',
+  '.ytp-thumbnail-overlay',
+  '.ytp-thumbnail-overlay-image',
+  '.ytp-large-play-button',
+  // Info cards, branding & timely actions
+  '.ytp-iv-video-content',
+  '.iv-branding',
+  '.ytp-cards-teaser',
+  '.ytp-cards-button',
+  '.ytp-show-cards-title',
+  '.ytp-suggested-action',
+  '.ytp-suggested-action-container',
+  '.ytp-suggested-action-badge',
+  '.ytp-timely-actions-overlay',
+  '.ytp-timely-actions-content',
+  '.ytp-timely-shelf-overlay',
+  '.ytp-paid-content-overlay',
+  '.ytp-paid-content-overlay-link',
+  // Ads & trending shelves
+  '.video-ads',
+  '.ytp-ad-module',
+  '.ytp-ad-overlay-container',
+  '.ytp-ad-player-overlay',
+  '.ytp-ad-player-overlay-layout',
+  '.ytp-ad-action-interstitial',
+  '.ytp-ad-skip-button-container',
+  '.ytp-ad-preview-container',
+  '.ytp-ad-text',
+  '.ytp-ad-progress-list',
+  'ytd-ad-slot-renderer',
+  'ytd-in-feed-ad-layout-renderer',
+  'ytd-banner-promo-renderer',
+  'ytd-rich-shelf-renderer',
+  'ytd-reel-shelf-renderer',
+  'ytm-rich-shelf-renderer',
+  'ytlr-shelf-renderer',
+  'ytlr-ad-overlay-renderer',
+  '[data-is-trending="true"]',
+  // Locale-agnostic aria labels & outbound links
+  '[aria-label*="Video khác"]',
+  '[aria-label*="More videos"]',
+  '[aria-label*="Xem trên YouTube"]',
+  '[aria-label*="Watch on YouTube"]',
+  '[aria-label*="Chia sẻ"]',
+  '[aria-label*="Share"]',
+  '[aria-label*="Xem sau"]',
+  '[aria-label*="Watch later"]',
+  '[aria-label*="Sao chép liên kết"]',
+  '[aria-label*="Copy link"]',
+  '.html5-video-player a[href*="youtube.com"]',
+  '.html5-video-player a[href*="youtu.be"]',
+  '.html5-video-player a[href*="/channel/"]',
+  '.html5-video-player a[href*="ServiceLogin"]',
+  '#player-controls a[href*="youtube.com"]:not(yt-player-interstitial-renderer a)',
+  '#player-controls a[href*="youtu.be"]:not(yt-player-interstitial-renderer a)',
+  '#player-controls a[href*="/channel/"]:not(yt-player-interstitial-renderer a)',
+  '#player-controls a[href*="ServiceLogin"]:not(yt-player-interstitial-renderer a)',
+] as const;
+
 export const TIZENTUBE_BLOCKED_SELECTOR_CSS = `
-/* HT Karaoke Clean Stage CSS — suppress suggestions, trending, cover thumbnails & ads pre-paint */
-.ytp-endscreen-content,
-.html5-endscreen,
-.ytp-endscreen-previous,
-.ytp-endscreen-next,
-.ytp-ce-element,
-.ytp-ce-covering-overlay,
-.ytp-ce-element-shadow,
-.ytp-ce-video,
-.ytp-ce-playlist,
-.ytp-ce-channel,
-.ytp-ce-website,
-.ytp-ce-merchandise,
-.ytp-autonav-endscreen-upnext-container,
-.ytp-upnext,
-.ytp-pause-overlay,
-.ytp-pause-overlay-container,
-.ytp-scroll-min,
-.ytp-related-scroll-container,
-.ytp-cued-thumbnail-overlay,
-.ytp-cued-thumbnail-overlay-image,
-.ytp-thumbnail-overlay,
-.ytp-thumbnail-overlay-image,
-.ytp-large-play-button,
-.ytp-iv-video-content,
-.iv-branding,
-.ytp-cards-teaser,
-.ytp-cards-button,
-.ytp-show-cards-title,
-.ytp-suggested-action,
-.ytp-paid-content-overlay,
-.ytp-chrome-top,
-.ytp-chrome-top-buttons,
-.ytp-chrome-bottom,
-.ytp-watch-later-button,
-.ytp-share-button,
-.ytp-copylink-button,
-.ytp-overflow-button,
-.ytp-watermark,
-.ytp-muted-autoplay-watermark,
-.ytp-impression-link,
-.ytp-music-impression-link,
-.ytp-watch-on-youtube-button,
-.ytp-continue-watching-button,
-.ytp-youtube-button,
-.ytp-title,
-.ytp-title-text,
-.ytp-title-link,
-.ytp-title-channel,
-.ytp-gradient-top,
-.ytp-gradient-bottom,
-.video-ads,
-.ytp-ad-module,
-.ytp-ad-overlay-container,
-.ytp-ad-player-overlay,
-.ytp-ad-player-overlay-layout,
-.ytp-ad-action-interstitial,
-.ytp-ad-skip-button-container,
-.ytp-ad-preview-container,
-.ytp-ad-text,
-.ytp-ad-progress-list,
-ytd-ad-slot-renderer,
-ytd-in-feed-ad-layout-renderer,
-ytd-banner-promo-renderer,
-ytd-rich-shelf-renderer,
-ytd-reel-shelf-renderer,
-ytm-rich-shelf-renderer,
-ytlr-shelf-renderer,
-ytlr-ad-overlay-renderer,
-[data-is-trending="true"],
-[aria-label*="Video khác"],
-[aria-label*="More videos"],
-[aria-label*="Xem trên YouTube"],
-[aria-label*="Watch on YouTube"],
-.html5-video-player a[href*="youtube.com"],
-.html5-video-player a[href*="youtu.be"],
+/* HT Karaoke Clean Stage CSS — suppress title, channel logo, Watch on YouTube, Share/Watch-Later/Copy-Link, endscreen cards & ads pre-paint */
+${OVERLAY_HIDE_SELECTORS.join(',\n')},
 iframe[src*="doubleclick"],
 iframe[src*="googlesyndication"],
 iframe[src*="googleadservices"],
@@ -455,6 +577,69 @@ export function buildTizenTubeRuntimeScript(): string {
   }
 
   var UNWANTED_SELECTOR = ${JSON.stringify(UNWANTED_DOM_SELECTORS)};
+  var HIDE_SELECTOR = ${JSON.stringify(OVERLAY_HIDE_SELECTORS.join(', '))};
+  var STYLE_ID = ${JSON.stringify(TIZENTUBE_STYLE_ID)};
+  var CLEAN_CSS = ${JSON.stringify(TIZENTUBE_BLOCKED_SELECTOR_CSS)};
+  var seenShadowRoots = typeof WeakSet === 'function' ? new WeakSet() : null;
+  var hideTimer = null;
+
+  function ensureStyleInRoot(root) {
+    if (!root) return;
+    try {
+      var existing = root.getElementById ? root.getElementById(STYLE_ID) : root.querySelector('#' + STYLE_ID);
+      if (!existing) {
+        var st = document.createElement('style');
+        st.id = STYLE_ID;
+        st.textContent = CLEAN_CSS;
+        if (root === document) {
+          (document.head || document.documentElement).appendChild(st);
+        } else {
+          root.appendChild(st);
+        }
+      }
+    } catch (e) {}
+  }
+
+  function forceHideElement(el) {
+    if (!el || !el.style) return;
+    el.style.setProperty('display', 'none', 'important');
+    el.style.setProperty('visibility', 'hidden', 'important');
+    el.style.setProperty('opacity', '0', 'important');
+    el.style.setProperty('width', '0', 'important');
+    el.style.setProperty('height', '0', 'important');
+    el.style.setProperty('pointer-events', 'none', 'important');
+  }
+
+  function hideOverlaysInRoot(root) {
+    if (!root || !root.querySelectorAll) return;
+    try {
+      var targets = root.querySelectorAll(HIDE_SELECTOR);
+      for (var i = 0; i < targets.length; i++) {
+        forceHideElement(targets[i]);
+      }
+    } catch (e) {}
+    try {
+      var all = root.querySelectorAll('ytm-custom-control, ytm-watch-player-controls, #player-controls *');
+      for (var s = 0; s < all.length; s++) {
+        var sr = all[s].shadowRoot;
+        if (sr && (!seenShadowRoots || !seenShadowRoots.has(sr))) {
+          if (seenShadowRoots) seenShadowRoots.add(sr);
+          ensureStyleInRoot(sr);
+          hideOverlaysInRoot(sr);
+          observeRoot(sr);
+        }
+      }
+    } catch (e) {}
+  }
+
+  function scheduleOverlaySweep() {
+    if (hideTimer !== null) return;
+    hideTimer = window.setTimeout(function() {
+      hideTimer = null;
+      ensureStyleInRoot(document);
+      hideOverlaysInRoot(document);
+    }, 60);
+  }
 
   function isDirectlyUnwanted(el) {
     if (!el || el.nodeType !== 1) return false;
@@ -474,6 +659,11 @@ export function buildTizenTubeRuntimeScript(): string {
       return;
     }
     try {
+      if (root.matches && root.matches(HIDE_SELECTOR)) {
+        forceHideElement(root);
+      }
+    } catch (e) {}
+    try {
       var nestedIframes = root.querySelectorAll('iframe');
       for (var i = 0; i < nestedIframes.length; i++) {
         if (isUnwantedIframe(nestedIframes[i])) {
@@ -486,6 +676,12 @@ export function buildTizenTubeRuntimeScript(): string {
         targets[j].remove();
         window.HT_TIZENTUBE.removedNodes++;
       }
+      if (root.shadowRoot && (!seenShadowRoots || !seenShadowRoots.has(root.shadowRoot))) {
+        if (seenShadowRoots) seenShadowRoots.add(root.shadowRoot);
+        ensureStyleInRoot(root.shadowRoot);
+        hideOverlaysInRoot(root.shadowRoot);
+        observeRoot(root.shadowRoot);
+      }
     } catch (e) {}
   }
 
@@ -497,7 +693,10 @@ export function buildTizenTubeRuntimeScript(): string {
       return child;
     }
     var res = origAppend.apply(this, arguments);
-    if (child && child.nodeType === 1) pruneNode(child);
+    if (child && child.nodeType === 1) {
+      pruneNode(child);
+      scheduleOverlaySweep();
+    }
     return res;
   };
   var origInsertBefore = Node.prototype.insertBefore;
@@ -507,14 +706,21 @@ export function buildTizenTubeRuntimeScript(): string {
       return child;
     }
     var res = origInsertBefore.apply(this, arguments);
-    if (child && child.nodeType === 1) pruneNode(child);
+    if (child && child.nodeType === 1) {
+      pruneNode(child);
+      scheduleOverlaySweep();
+    }
     return res;
   };
 
-  function startObserver() {
-    var root = document.documentElement || document.body;
-    if (!root) return;
-    pruneNode(root);
+  var observedRoots = typeof WeakSet === 'function' ? new WeakSet() : null;
+
+  function observeRoot(targetRoot) {
+    if (!targetRoot) return;
+    if (observedRoots) {
+      if (observedRoots.has(targetRoot)) return;
+      observedRoots.add(targetRoot);
+    }
     var observer = new MutationObserver(function(mutations) {
       for (var m = 0; m < mutations.length; m++) {
         var added = mutations[m].addedNodes;
@@ -525,8 +731,9 @@ export function buildTizenTubeRuntimeScript(): string {
           pruneNode(mutations[m].target);
         }
       }
+      scheduleOverlaySweep();
     });
-    observer.observe(root, {
+    observer.observe(targetRoot, {
       childList: true,
       subtree: true,
       attributes: true,
@@ -534,11 +741,22 @@ export function buildTizenTubeRuntimeScript(): string {
     });
   }
 
+  function startObserver() {
+    var root = document.documentElement || document.body;
+    if (!root) return;
+    ensureStyleInRoot(document);
+    pruneNode(root);
+    hideOverlaysInRoot(document);
+    observeRoot(root);
+  }
+
   if (document.documentElement) {
     startObserver();
   } else {
     document.addEventListener('DOMContentLoaded', startObserver);
   }
+  window.addEventListener('DOMContentLoaded', startObserver);
+  window.addEventListener('load', scheduleOverlaySweep);
 })();
 `.trim();
 }
@@ -648,10 +866,15 @@ export function injectTizenTubeIntoEmbedHtml(html: string, origin: string): stri
     `${cleanOrigin.replace(/\//g, '\\/')}\\/api\\/stats\\/`
   );
 
-  // Strip embedded ad & cover thumbnail markers safely using balanced-brace parsing
+  // Strip embedded ad, endscreen, card, related & cover thumbnail markers safely using balanced-brace parsing
   result = stripInlineJsonProperty(result, 'adPlacements');
   result = stripInlineJsonProperty(result, 'playerAds');
   result = stripInlineJsonProperty(result, 'adSlots');
+  result = stripInlineJsonProperty(result, 'endscreen');
+  result = stripInlineJsonProperty(result, 'endscreenRenderer');
+  result = stripInlineJsonProperty(result, 'cardCollectionRenderer');
+  result = stripInlineJsonProperty(result, 'relatedVideos');
+  result = stripInlineJsonProperty(result, 'secondaryResults');
   result = stripInlineJsonProperty(result, 'cuedThumbnailOverlay');
 
   if (/<head[^>]*>/i.test(result)) {

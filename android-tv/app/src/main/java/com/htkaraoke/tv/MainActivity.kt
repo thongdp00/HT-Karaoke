@@ -299,33 +299,124 @@ class MainActivity : AppCompatActivity() {
 
                 val charsetName = contentType?.charset()?.name() ?: "UTF-8"
                 val originalHtml = res.body.string()
-                val nonceMatch = Regex("""<script[^>]+nonce=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                val rawNonce = Regex("""<script[^>]+nonce=["']([A-Za-z0-9+/=_-]+)["']""", RegexOption.IGNORE_CASE)
                     .find(originalHtml)
-                val nonceAttr = nonceMatch?.groupValues?.getOrNull(1)?.let { " nonce=\"$it\"" }.orEmpty()
+                    ?.groupValues
+                    ?.getOrNull(1)
+                val nonceAttr = rawNonce?.let { " nonce=\"$it\"" }.orEmpty()
+
+                val cleanCssJson = org.json.JSONObject.quote(CLEAN_YOUTUBE_STAGE_CSS)
+                val cleanSelectorJson = org.json.JSONObject.quote(CLEAN_YOUTUBE_HIDE_SELECTORS)
 
                 val cleanInjection = """
                     <style id="ht-clean-yt-css"$nonceAttr>$CLEAN_YOUTUBE_STAGE_CSS</style>
                     <script id="ht-clean-yt-guard"$nonceAttr>
                     (function(){
-                      function enforce(){
-                        var css=document.getElementById('ht-clean-yt-css');
-                        if(!css){
-                          css=document.createElement('style');
-                          css.id='ht-clean-yt-css';
-                          css.textContent=${org.json.JSONObject.quote(CLEAN_YOUTUBE_STAGE_CSS)};
-                          (document.head||document.documentElement).appendChild(css);
+                      if(window.__HT_CLEAN_YT_ACTIVE__)return;
+                      window.__HT_CLEAN_YT_ACTIVE__=true;
+                      var CSS=$cleanCssJson;
+                      var SEL=$cleanSelectorJson;
+                      var STRIP={adPlacements:1,playerAds:1,adSlots:1,endscreen:1,endscreenRenderer:1,cardCollectionRenderer:1,relatedVideos:1,secondaryResults:1,watchNextSecondaryResultsRenderer:1,merchandiseShelfRenderer:1,cuedThumbnailOverlay:1};
+                      var seenRoots=typeof WeakSet==='function'?new WeakSet():null;
+                      var obsRoots=typeof WeakSet==='function'?new WeakSet():null;
+                      var timer=null;
+
+                      function deepStrip(v,d){
+                        if(!v||typeof v!=='object'||d>20)return v;
+                        if(Array.isArray(v)){for(var i=0;i<v.length;i++)deepStrip(v[i],d+1);return v;}
+                        var ks=Object.keys(v);
+                        for(var k=0;k<ks.length;k++){
+                          var key=ks[k];
+                          if(STRIP[key])delete v[key];
+                          else deepStrip(v[key],d+1);
                         }
-                        var bad=document.querySelectorAll('.ytp-ce-element,.ytp-ce-video,.ytp-ce-playlist,.ytp-ce-channel,.ytp-ce-covering-overlay,.ytp-ce-expanding-overlay,.ytp-endscreen-content,.ytp-modern-endscreen-content,.html5-endscreen,.ytp-autonav-endscreen-upnext-container,.ytp-watch-again-on-youtube-endscreen-more-videos-container,.ytp-pause-overlay,.ytp-cards-teaser,.ytp-chrome-top,.ytp-watermark,.ytp-impression-link');
-                        for(var i=0;i<bad.length;i++){
-                          bad[i].style.setProperty('display','none','important');
-                          bad[i].style.setProperty('visibility','hidden','important');
-                          bad[i].style.setProperty('opacity','0','important');
-                          bad[i].style.setProperty('pointer-events','none','important');
-                        }
+                        return v;
                       }
-                      enforce();
-                      document.addEventListener('DOMContentLoaded',enforce);
-                      new MutationObserver(enforce).observe(document.documentElement,{childList:true,subtree:true});
+
+                      if(typeof window.fetch==='function'){
+                        var origFetch=window.fetch.bind(window);
+                        window.fetch=function(input,init){
+                          var u=typeof input==='string'?input:(input&&input.url)||'';
+                          return origFetch(input,init).then(function(res){
+                            if(u.indexOf('/youtubei/v1/player')!==-1||u.indexOf('/youtubei/v1/next')!==-1){
+                              return res.clone().json().then(function(j){
+                                deepStrip(j,0);
+                                return new Response(JSON.stringify(j),{status:res.status,statusText:res.statusText,headers:res.headers});
+                              }).catch(function(){return res;});
+                            }
+                            return res;
+                          });
+                        };
+                      }
+
+                      function ensureStyle(root){
+                        if(!root)return;
+                        try{
+                          var existing=root.getElementById?root.getElementById('ht-clean-yt-css'):root.querySelector('#ht-clean-yt-css');
+                          if(!existing){
+                            var st=document.createElement('style');
+                            st.id='ht-clean-yt-css';
+                            st.textContent=CSS;
+                            if(root===document)(document.head||document.documentElement).appendChild(st);
+                            else root.appendChild(st);
+                          }
+                        }catch(e){}
+                      }
+
+                      function hideEl(el){
+                        if(!el||!el.style)return;
+                        el.style.setProperty('display','none','important');
+                        el.style.setProperty('visibility','hidden','important');
+                        el.style.setProperty('opacity','0','important');
+                        el.style.setProperty('width','0','important');
+                        el.style.setProperty('height','0','important');
+                        el.style.setProperty('pointer-events','none','important');
+                      }
+
+                      function sweep(root){
+                        if(!root||!root.querySelectorAll)return;
+                        try{
+                          var bad=root.querySelectorAll(SEL);
+                          for(var i=0;i<bad.length;i++)hideEl(bad[i]);
+                        }catch(e){}
+                        try{
+                          var hosts=root.querySelectorAll('ytm-custom-control,ytm-watch-player-controls,#player-controls *');
+                          for(var j=0;j<hosts.length;j++){
+                            var sr=hosts[j].shadowRoot;
+                            if(sr&&(!seenRoots||!seenRoots.has(sr))){
+                              if(seenRoots)seenRoots.add(sr);
+                              ensureStyle(sr);
+                              sweep(sr);
+                              observe(sr);
+                            }
+                          }
+                        }catch(e){}
+                      }
+
+                      function schedule(){
+                        if(timer!==null)return;
+                        timer=window.setTimeout(function(){
+                          timer=null;
+                          ensureStyle(document);
+                          sweep(document);
+                        },60);
+                      }
+
+                      function observe(root){
+                        if(!root)return;
+                        if(obsRoots){if(obsRoots.has(root))return;obsRoots.add(root);}
+                        new MutationObserver(schedule).observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style']});
+                      }
+
+                      function boot(){
+                        ensureStyle(document);
+                        sweep(document);
+                        observe(document.documentElement||document);
+                      }
+
+                      boot();
+                      document.addEventListener('DOMContentLoaded',boot);
+                      window.addEventListener('load',schedule);
                     })();
                     </script>
                 """.trimIndent()
@@ -333,11 +424,11 @@ class MainActivity : AppCompatActivity() {
                 val closeHeadIdx = originalHtml.indexOf("</head>", ignoreCase = true)
                 val openHeadIdx = originalHtml.indexOf("<head>", ignoreCase = true)
                 val patchedHtml = when {
-                    closeHeadIdx >= 0 ->
-                        originalHtml.substring(0, closeHeadIdx) + cleanInjection + originalHtml.substring(closeHeadIdx)
                     openHeadIdx >= 0 ->
-                        originalHtml.substring(0, openHeadIdx + 6) + cleanInjection + originalHtml.substring(openHeadIdx + 6)
-                    else -> cleanInjection + originalHtml
+                        originalHtml.substring(0, openHeadIdx + 6) + "\n" + cleanInjection + originalHtml.substring(openHeadIdx + 6)
+                    closeHeadIdx >= 0 ->
+                        originalHtml.substring(0, closeHeadIdx) + "\n" + cleanInjection + originalHtml.substring(closeHeadIdx)
+                    else -> cleanInjection + "\n" + originalHtml
                 }
 
                 val responseHeaders = HashMap<String, String>()
@@ -349,9 +440,6 @@ class MainActivity : AppCompatActivity() {
                         lower != "content-security-policy" &&
                         lower != "content-security-policy-report-only"
                     ) {
-                        responseHeaders[name] = value
-                    } else if (lower == "content-security-policy" && nonceAttr.isNotEmpty()) {
-                        // Preserve CSP cleanly when nonce matches our injected style & script
                         responseHeaders[name] = value
                     }
                 }
@@ -366,7 +454,7 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         } catch (t: Throwable) {
-            Log.w(TAG, "YouTube embed CSS injection fallback for $url", t)
+            Log.w(TAG, "YouTube embed CSS/JS injection fallback for $url", t)
             null
         }
     }
@@ -531,74 +619,178 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "HTKaraokeMainActivity"
 
+        private val CLEAN_YOUTUBE_HIDE_SELECTORS = listOf(
+            "#player-controls > *:not(yt-player-interstitial-renderer)",
+            "ytm-custom-control",
+            "ytm-watch-player-controls",
+            ".ytmCustomControlHost",
+            ".ytmWatchPlayerControlsHost",
+            "#engagement-panel-wrapper",
+            "#bottom-sheet-wrapper",
+            ".ytp-chrome-top",
+            ".ytp-chrome-top-buttons",
+            ".ytp-chrome-bottom",
+            ".ytp-gradient-top",
+            ".ytp-gradient-bottom",
+            ".ytp-title",
+            ".ytp-title-text",
+            ".ytp-title-link",
+            ".ytp-title-subtext",
+            ".ytp-title-beacon",
+            ".ytp-title-notifications",
+            ".ytp-title-channel",
+            ".ytp-title-channel-logo",
+            ".ytp-title-channel-name",
+            ".ytp-title-enable-channel-logo",
+            ".ytp-title-expanded",
+            ".ytp-title-expanded-overlay",
+            ".ytp-title-expanded-heading",
+            ".ytp-title-expanded-title",
+            ".ytp-title-expanded-subtitle",
+            ".ytp-title-fullerscreen-link",
+            ".ytp-hide-fullscreen-title",
+            ".ytp-shorts-title-channel",
+            ".ytp-shorts-title-channel-logo",
+            ".ytp-shorts-title-expanded-heading",
+            ".ytp-shorts-title-expanded-title",
+            ".ytp-chapter-title",
+            ".ytp-watch-later-button",
+            ".ytp-watch-later-icon",
+            ".ytp-watch-later-title",
+            ".ytp-show-watch-later-title",
+            ".ytp-share-button",
+            ".ytp-share-icon",
+            ".ytp-share-panel",
+            ".ytp-show-share-title",
+            ".ytp-copylink-button",
+            ".ytp-copylink-button-visible",
+            ".ytp-copylink-icon",
+            ".ytp-copylink-title",
+            ".ytp-show-copylink-title",
+            ".ytp-overflow-button",
+            ".ytp-overflow-button-visible",
+            ".ytp-overflow-panel",
+            ".ytp-watermark",
+            ".ytp-watermark-small",
+            ".ytp-muted-autoplay-watermark",
+            ".ytp-impression-link",
+            ".ytp-impression-link-logo",
+            ".ytp-impression-link-text",
+            ".ytp-music-impression-link",
+            ".ytp-watch-on-youtube-button",
+            ".ytp-continue-watching-button",
+            ".ytp-more-videos-button-title",
+            ".ytp-youtube-button",
+            ".ytp-ce-element",
+            ".ytp-ce-element-show",
+            ".ytp-ce-element-shadow",
+            ".ytp-ce-shown",
+            ".ytp-ce-force-expand",
+            ".ytp-ce-link",
+            ".ytp-ce-shadow",
+            ".ytp-ce-covering-overlay",
+            ".ytp-ce-expanding-overlay",
+            ".ytp-ce-expanding-overlay-background",
+            ".ytp-ce-expanding-overlay-content",
+            ".ytp-ce-expanding-image",
+            ".ytp-ce-hide-button-container",
+            ".ytp-ce-subscribe-container",
+            ".ytp-ce-subscribe-button",
+            ".ytp-ce-video",
+            ".ytp-ce-playlist",
+            ".ytp-ce-channel",
+            ".ytp-ce-website",
+            ".ytp-ce-merchandise",
+            ".ytp-ce-large-round",
+            ".ytp-ce-medium-round",
+            ".ytp-ce-small-round",
+            ".ytp-ce-top-left-quad",
+            ".ytp-ce-top-right-quad",
+            ".ytp-endscreen-content",
+            ".ytp-modern-endscreen-content",
+            ".ytp-modern-endscreen-row-0",
+            ".ytp-modern-endscreen-single-item",
+            ".ytp-enable-horizontal-endscreen-shelf",
+            ".html5-endscreen",
+            ".ytp-endscreen-takeover",
+            ".ytp-endscreen-previous",
+            ".ytp-endscreen-next",
+            ".ytp-endscreen-paginate",
+            ".ytp-muted-autoplay-endscreen-overlay",
+            ".ytp-related-on-error-overlay",
+            ".ytp-autonav-endscreen-upnext-container",
+            ".ytp-autonav-endscreen-more-videos",
+            ".ytp-autonav-endscreen-link-container",
+            ".ytp-autonav-endscreen-countdown-overlay",
+            ".ytp-autonav-endscreen-countdown-container",
+            ".ytp-autonav-endscreen-button-container",
+            ".ytp-autonav-endscreen-topbar-container",
+            ".ytp-upnext",
+            ".ytp-watch-again-on-youtube-endscreen-more-videos-container",
+            ".ytp-fullscreen-grid",
+            ".ytp-fullscreen-grid-main-content",
+            ".ytp-fullscreen-grid-stills-container",
+            ".ytp-fullscreen-grid-hover-overlay",
+            ".ytp-fullscreen-grid-header",
+            ".ytp-fullscreen-grid-buttons-container",
+            ".ytp-modern-videowall-still",
+            ".ytp-videowall-still",
+            ".ytp-suggestion-link",
+            ".ytp-suggestion-overlay",
+            ".ytp-suggestion-panel",
+            ".ytp-suggestions",
+            ".ytp-suggestions-container",
+            ".ytp-suggestion-set",
+            ".ytp-suggestion-card-with-margin",
+            ".ytp-related-title",
+            ".ytp-scroll-min",
+            ".ytp-related-scroll-container",
+            ".ytp-pause-overlay",
+            ".ytp-pause-overlay-container",
+            ".ytp-pause-overlay-backdrop",
+            ".ytp-expand-pause-overlay",
+            ".ytp-cards-button",
+            ".ytp-cards-teaser",
+            ".ytp-show-cards-title",
+            ".ytp-iv-video-content",
+            ".iv-branding",
+            ".ytp-timely-actions-overlay",
+            ".ytp-timely-actions-content",
+            ".ytp-timely-shelf-overlay",
+            ".ytp-suggested-action",
+            ".ytp-suggested-action-container",
+            ".ytp-suggested-action-badge",
+            ".ytp-paid-content-overlay",
+            ".ytp-paid-content-overlay-link",
+            ".ytp-large-play-button",
+            ".ytp-cued-thumbnail-overlay",
+            ".ytp-thumbnail-overlay",
+            ".video-ads",
+            ".ytp-ad-module",
+            ".ytp-ad-overlay-container",
+            ".ytp-ad-player-overlay",
+            "[aria-label*=\"Xem trên YouTube\"]",
+            "[aria-label*=\"Watch on YouTube\"]",
+            "[aria-label*=\"Chia sẻ\"]",
+            "[aria-label*=\"Share\"]",
+            "[aria-label*=\"Xem sau\"]",
+            "[aria-label*=\"Watch later\"]",
+            "[aria-label*=\"Sao chép liên kết\"]",
+            "[aria-label*=\"Copy link\"]",
+            "[aria-label*=\"Video khác\"]",
+            "[aria-label*=\"More videos\"]",
+            ".html5-video-player a[href*=\"youtube.com\"]",
+            ".html5-video-player a[href*=\"youtu.be\"]",
+            ".html5-video-player a[href*=\"/channel/\"]",
+            ".html5-video-player a[href*=\"ServiceLogin\"]",
+            "#player-controls a[href*=\"youtube.com\"]:not(yt-player-interstitial-renderer a)",
+            "#player-controls a[href*=\"youtu.be\"]:not(yt-player-interstitial-renderer a)",
+            "#player-controls a[href*=\"/channel/\"]:not(yt-player-interstitial-renderer a)",
+            "#player-controls a[href*=\"ServiceLogin\"]:not(yt-player-interstitial-renderer a)"
+        ).joinToString(",")
+
         private val CLEAN_YOUTUBE_STAGE_CSS = """
-            .ytp-ce-element,
-            .ytp-ce-element-show,
-            .ytp-ce-element-shadow,
-            .ytp-ce-link,
-            .ytp-ce-covering-overlay,
-            .ytp-ce-expanding-overlay,
-            .ytp-ce-video,
-            .ytp-ce-playlist,
-            .ytp-ce-channel,
-            .ytp-ce-website,
-            .ytp-ce-merchandise,
-            .ytp-ce-shadow,
-            .ytp-ce-size-1280,
-            .ytp-ce-size-853,
-            .ytp-endscreen-content,
-            .ytp-modern-endscreen-content,
-            .html5-endscreen,
-            .ytp-endscreen-takeover,
-            .ytp-endscreen-previous,
-            .ytp-endscreen-next,
-            .ytp-autonav-endscreen-upnext-container,
-            .ytp-upnext,
-            .ytp-watch-again-on-youtube-endscreen-more-videos-container,
-            .ytp-videowall-still,
-            .ytp-suggestion-link,
-            .ytp-related-title,
-            .ytp-scroll-min,
-            .ytp-related-scroll-container,
-            .ytp-pause-overlay,
-            .ytp-pause-overlay-container,
-            .ytp-pause-overlay-backdrop,
-            .ytp-expand-pause-overlay,
-            .ytp-cards-button,
-            .ytp-cards-teaser,
-            .ytp-show-cards-title,
-            .ytp-iv-video-content,
-            .iv-branding,
-            .ytp-suggested-action,
-            .ytp-paid-content-overlay,
-            .ytp-chrome-top,
-            .ytp-chrome-top-buttons,
-            .ytp-chrome-bottom,
-            .ytp-gradient-top,
-            .ytp-gradient-bottom,
-            .ytp-title,
-            .ytp-title-text,
-            .ytp-title-link,
-            .ytp-title-channel,
-            .ytp-watermark,
-            .ytp-muted-autoplay-watermark,
-            .ytp-impression-link,
-            .ytp-music-impression-link,
-            .ytp-watch-on-youtube-button,
-            .ytp-youtube-button,
-            .ytp-watch-later-button,
-            .ytp-share-button,
-            .ytp-copylink-button,
-            .ytp-overflow-button,
-            .ytp-large-play-button,
-            .ytp-cued-thumbnail-overlay,
-            .ytp-thumbnail-overlay,
-            .video-ads,
-            .ytp-ad-module,
-            .ytp-ad-overlay-container,
-            .ytp-ad-player-overlay,
-            .html5-video-player a[href*="youtube.com"],
-            .html5-video-player a[href*="youtu.be"] {
+            $CLEAN_YOUTUBE_HIDE_SELECTORS {
               display: none !important;
               visibility: hidden !important;
               opacity: 0 !important;
@@ -608,7 +800,19 @@ class MainActivity : AppCompatActivity() {
             }
             html, body, #player, .html5-video-player, .html5-video-container {
               background-color: #000000 !important;
+              margin: 0 !important;
+              padding: 0 !important;
+              width: 100% !important;
+              height: 100% !important;
               overflow: hidden !important;
+            }
+            video.html5-main-video {
+              width: 100% !important;
+              height: 100% !important;
+              left: 0 !important;
+              top: 0 !important;
+              object-fit: contain !important;
+              background-color: #000000 !important;
             }
         """.trimIndent()
     }

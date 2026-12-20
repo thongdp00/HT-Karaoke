@@ -9,10 +9,14 @@ import {
   patchWidgetApiScript,
 } from './cleanEmbed.ts';
 
-test('CLEAN_PLAYER_CSS hides YouTube links, title bar, watermark, watch-on-youtube, share, and endscreen', () => {
+test('CLEAN_PLAYER_CSS hides YouTube links, title bar, channel logo, watermark, watch-on-youtube, share, watch-later, copy-link, 2026 controls, and endscreen cards', () => {
   for (const selector of [
+    '#player-controls > *:not(yt-player-interstitial-renderer)',
+    'ytm-custom-control',
+    'ytm-watch-player-controls',
     '.ytp-chrome-top',
     '.ytp-title-link',
+    '.ytp-title-channel-logo',
     '.ytp-watermark',
     '.ytp-youtube-button',
     '.ytp-impression-link',
@@ -20,8 +24,16 @@ test('CLEAN_PLAYER_CSS hides YouTube links, title bar, watermark, watch-on-youtu
     '.ytp-share-button',
     '.ytp-watch-later-button',
     '.ytp-copylink-button',
+    '.ytp-ce-element',
+    '.ytp-ce-shown',
     '.ytp-endscreen-content',
+    '.ytp-modern-endscreen-content',
+    '.ytp-fullscreen-grid',
+    '.ytp-modern-videowall-still',
     '.ytp-pause-overlay',
+    '[aria-label*="Chia sẻ"]',
+    '[aria-label*="Xem sau"]',
+    '[aria-label*="Sao chép liên kết"]',
     'a[href*="youtube.com"]',
   ]) {
     assert.ok(CLEAN_PLAYER_CSS.includes(selector), `Missing selector ${selector}`);

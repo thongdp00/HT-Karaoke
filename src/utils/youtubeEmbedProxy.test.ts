@@ -50,9 +50,9 @@ test('stripYouTubeAdAndSuggestionPayloads strips ads, suggestions, and cover thu
   assert.equal(cleaned.streamingData.formats[0].itag, 18);
 });
 
-test('injectTizenTubeIntoEmbedHtml injects pre-paint CSS & runtime at head start and removes inline cover/ad data', () => {
+test('injectTizenTubeIntoEmbedHtml injects pre-paint CSS & runtime at head start and removes inline cover/ad/endscreen data', () => {
   const rawHtml =
-    '<!doctype html><html><head><title>Player</title><script src="https://www.youtube.com/s/player/abc/base.js"></script></head><body><script>var x={"adPlacements":[{"adPlacementRenderer":{"config":{"adTimeOffset":{"offsetStartMilliseconds":"0"}}}}],"cuedThumbnailOverlay":{"thumbnailOverlayRenderer":{"thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/cover.jpg"}]}}},"youtubei":"https://www.youtube.com/youtubei/v1/player"};</script></body></html>';
+    '<!doctype html><html><head><title>Player</title><script src="https://www.youtube.com/s/player/abc/base.js"></script></head><body><script>var x={"adPlacements":[{"adPlacementRenderer":{"config":{"adTimeOffset":{"offsetStartMilliseconds":"0"}}}}],"endscreen":{"endscreenRenderer":{"elements":[]}},"cardCollectionRenderer":{"cards":[]},"relatedVideos":{"items":[]},"cuedThumbnailOverlay":{"thumbnailOverlayRenderer":{"thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/cover.jpg"}]}}},"youtubei":"https://www.youtube.com/youtubei/v1/player"};</script></body></html>';
 
   const patched = injectTizenTubeIntoEmbedHtml(rawHtml, 'http://localhost:3000');
 
@@ -61,7 +61,17 @@ test('injectTizenTubeIntoEmbedHtml injects pre-paint CSS & runtime at head start
   assert.ok(patched.indexOf(TIZENTUBE_STYLE_ID) < patched.indexOf('base.js'));
   assert.ok(patched.includes('http://localhost:3000/s/player/abc/base.js'));
   assert.ok(patched.includes('http://localhost:3000/youtubei/v1/player'));
+  assert.ok(patched.includes('#player-controls > *:not(yt-player-interstitial-renderer)'));
+  assert.ok(patched.includes('ytm-custom-control'));
+  assert.ok(patched.includes('.ytp-fullscreen-grid'));
+  assert.ok(patched.includes('.ytp-modern-videowall-still'));
+  assert.ok(patched.includes('.ytp-copylink-button'));
+  assert.ok(patched.includes('.ytp-watch-on-youtube-button'));
+  assert.ok(patched.includes('shadowRoot'));
   assert.equal(patched.includes('"adPlacements"'), false);
+  assert.equal(patched.includes('"endscreen"'), false);
+  assert.equal(patched.includes('"cardCollectionRenderer"'), false);
+  assert.equal(patched.includes('"relatedVideos"'), false);
   assert.equal(patched.includes('"cuedThumbnailOverlay"'), false);
   const scriptMatch = patched.match(/var x=([\s\S]*?);<\/script>/);
   assert.ok(scriptMatch);
