@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="stage_bg">#090A0F</color>
-    <color name="surface_card">#131620</color>
-    <color name="amber_primary">#F59E0B</color>
-    <color name="amber_focus">#FBBF24</color>
-    <color name="text_primary">#F4F3EF</color>
-    <color name="text_secondary">#94A3B8</color>
-</resources>
