@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.HTKaraokeTV" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/stage_bg</item>
+        <item name="android:colorBackground">@color/stage_bg</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="colorPrimary">@color/amber_primary</item>
+        <item name="colorAccent">@color/amber_primary</item>
+    </style>
+</resources>

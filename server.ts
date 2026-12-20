@@ -918,6 +918,9 @@ async function startServer() {
 
   // Health check
   app.get('/api/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     res.json({ ok: true, rooms: rooms.size });
   });
 
@@ -961,8 +964,11 @@ async function startServer() {
   app.get('/api/youtube/catalog', handleCatalog);
   app.get('/api/tizentube/catalog', handleCatalog);
 
-  // Room status check (read-only, does not create empty rooms)
+  // Room status check (read-only, never cached so remote always gets live TV presence)
   app.get('/api/rooms/:code/status', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     const code = normalizeRoomCode(req.params.code);
     const room = code ? rooms.get(code) : undefined;
     const active = Boolean(
@@ -979,6 +985,9 @@ async function startServer() {
 
   // Room state REST helper
   app.get('/api/rooms/:code', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     const room = getOrCreateRoom(req.params.code);
     res.json({ state: room });
   });

@@ -193,7 +193,7 @@ export class SongListCache {
 
 export async function fetchJsonWithRetry<T>(
   url: string,
-  options?: { retries?: number; timeoutMs?: number; signal?: AbortSignal }
+  options?: { retries?: number; timeoutMs?: number; signal?: AbortSignal; cache?: RequestCache }
 ): Promise<T> {
   const retries = options?.retries ?? 2;
   const timeoutMs = options?.timeoutMs ?? 5500;
@@ -213,7 +213,10 @@ export async function fetchJsonWithRetry<T>(
         : setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      const res = await fetch(url, { signal: controller.signal });
+      const fetchInit: RequestInit = options?.cache
+        ? { signal: controller.signal, cache: options.cache }
+        : { signal: controller.signal };
+      const res = await fetch(url, fetchInit);
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }

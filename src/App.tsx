@@ -63,8 +63,8 @@ export default function App() {
     const targetCode = initial.lastSavedRoom.roomCode;
 
     fetchJsonWithRetry<{ active?: boolean; tvConnected?: boolean }>(
-      `/api/rooms/${encodeURIComponent(targetCode)}/status`,
-      { retries: 1, timeoutMs: 3500, signal: controller.signal }
+      `/api/rooms/${encodeURIComponent(targetCode)}/status?_t=${Date.now()}`,
+      { retries: 1, timeoutMs: 3500, signal: controller.signal, cache: 'no-store' }
     )
       .then((data) => {
         if (!active || manualRoomOverrideRef.current) return;

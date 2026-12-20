@@ -35,6 +35,7 @@ export function useRoomSocket({
   const [roomState, setRoomState] = useState<RoomState | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [forceReconnectSeq, setForceReconnectSeq] = useState(0);
 
   const resolvedDeviceId = useMemo(() => deviceId || getOrCreateDeviceId(), [deviceId]);
   const resolvedDeviceType = useMemo(() => deviceType || detectDeviceType(), [deviceType]);
@@ -253,7 +254,7 @@ export function useRoomSocket({
         wsRef.current = null;
       }
     };
-  }, [roomCode, role, resolvedDeviceId, resolvedDeviceType]);
+  }, [roomCode, role, resolvedDeviceId, resolvedDeviceType, forceReconnectSeq]);
 
   // Update device name on active socket without closing/reopening connection
   useEffect(() => {
@@ -277,11 +278,35 @@ export function useRoomSocket({
     return () => window.clearTimeout(timer);
   }, [deviceName, roomCode, role, resolvedDeviceId, resolvedDeviceType]);
 
+  const reconnectNow = useCallback(() => {
+    reconnectAttemptRef.current = 0;
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN && activeRoomRef.current) {
+      try {
+        ws.send(
+          JSON.stringify({
+            type: 'room:join',
+            roomCode: activeRoomRef.current,
+            role,
+            deviceName: deviceNameRef.current,
+            deviceId: resolvedDeviceId,
+            deviceType: resolvedDeviceType,
+          } satisfies ClientMessage)
+        );
+        return;
+      } catch {
+        // Fall through to full reconnect
+      }
+    }
+    setForceReconnectSeq((n) => n + 1);
+  }, [role, resolvedDeviceId, resolvedDeviceType]);
+
   return {
     roomState,
     connected,
     error,
     sendMessage,
+    reconnectNow,
     deviceId: resolvedDeviceId,
     deviceType: resolvedDeviceType,
   };

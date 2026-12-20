@@ -143,7 +143,7 @@ export function MobileRemoteView({
   const [seekPreviewTime, setSeekPreviewTime] = useState<number | null>(null);
   const [customBannerText, setCustomBannerText] = useState('');
 
-  const { roomState, connected, sendMessage, deviceId } = useRoomSocket({
+  const { roomState, connected, sendMessage, reconnectNow, deviceId } = useRoomSocket({
     roomCode,
     role: 'remote',
     deviceName: singerName,
@@ -213,29 +213,35 @@ export function MobileRemoteView({
 
       setIsVerifyingRoom(true);
       setRoomInputError(null);
+      let tvReady = false;
       try {
         const data = await fetchJsonWithRetry<{ tvConnected?: boolean }>(
-          `/api/rooms/${encodeURIComponent(cleaned)}/status`,
-          { retries: 1, timeoutMs: 4000 }
+          `/api/rooms/${encodeURIComponent(cleaned)}/status?_t=${Date.now()}`,
+          { retries: 1, timeoutMs: 3200, cache: 'no-store' }
         );
-        if (!data.tvConnected) {
-          setRoomInputError(
-            `Không tìm thấy TV đang mở ở phòng ${cleaned}. Hãy kiểm tra lại mã hiển thị trên góc màn hình TV.`
-          );
-          return;
-        }
-
-        pendingConnectedRoomRef.current = cleaned;
-        onChangeRoomCode(cleaned);
-        setShowRoomJoin(false);
-        showToast(`Đang kết nối TV phòng ${cleaned}...`);
+        tvReady = Boolean(data.tvConnected);
       } catch {
-        setRoomInputError('Kết nối chậm hoặc gián đoạn. Vui lòng kiểm tra mạng và thử lại.');
+        // Proceed straight to WebSocket join (same path as QR scan) so flaky HTTP probes never block pairing
+        tvReady = false;
       } finally {
         setIsVerifyingRoom(false);
       }
+
+      pendingConnectedRoomRef.current = tvReady ? null : cleaned;
+      if (cleaned === roomCode) {
+        reconnectNow();
+      } else {
+        onChangeRoomCode(cleaned);
+      }
+      setShowRoomJoin(false);
+
+      if (tvReady) {
+        showToast(`Đã kết nối TV phòng ${cleaned}!`);
+      } else {
+        showToast(`Đã liên kết phòng ${cleaned} · Đang chờ TV online...`);
+      }
     },
-    [onChangeRoomCode, showToast]
+    [onChangeRoomCode, reconnectNow, roomCode, showToast]
   );
 
   const sendStageBanner = useCallback(

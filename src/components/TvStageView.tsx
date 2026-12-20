@@ -407,6 +407,8 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
               isLowEndDevice={isLowEndDevice}
               seekRequest={roomState?.seekRequest || null}
               replaySeq={roomState?.replaySeq || 0}
+              sponsorSegments={roomState?.sponsorSegments || []}
+              sponsorBlockEnabled={roomState?.sponsorBlockEnabled ?? true}
               onProgress={(cur, dur, st) => {
                 sendMessage({
                   type: 'player:progress',

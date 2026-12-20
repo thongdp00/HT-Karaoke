@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HT Karaoke TV</string>
+    <string name="loading_message">Đang mở sân khấu HT Karaoke…</string>
+    <string name="offline_title">Mất kết nối mạng</string>
+    <string name="offline_message">Vui lòng kiểm tra Wi-Fi hoặc dây mạng trên Android TV Box. Ứng dụng sẽ tự động kết nối lại ngay khi có mạng.</string>
+    <string name="reconnecting_message">Đang kiểm tra kết nối qua Cronet…</string>
+    <string name="retry_button">Thử kết nối lại</string>
+    <string name="press_back_again_exit">Bấm Quay lại lần nữa để thoát HT Karaoke</string>
+</resources>

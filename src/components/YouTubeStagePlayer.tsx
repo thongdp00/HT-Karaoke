@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play } from 'lucide-react';
-import type { PlaybackStatus } from '../types/karaoke';
+import type { PlaybackStatus, SponsorBlockSegment } from '../types/karaoke';
+import { findActiveSponsorSegment } from '../utils/youtubeEmbedProxy';
 
 interface YTPlayer {
   playVideo: () => void;
@@ -123,6 +124,8 @@ interface YouTubeStagePlayerProps {
   isLowEndDevice?: boolean;
   seekRequest: { seq: number; time: number } | null;
   replaySeq: number;
+  sponsorSegments?: SponsorBlockSegment[];
+  sponsorBlockEnabled?: boolean;
   onProgress: (currentTime: number, duration: number, status?: PlaybackStatus) => void;
   onEnded: () => void;
   onPlaybackError: (msg: string) => void;
@@ -142,6 +145,8 @@ export function YouTubeStagePlayer({
   isLowEndDevice = false,
   seekRequest,
   replaySeq,
+  sponsorSegments = [],
+  sponsorBlockEnabled = true,
   onProgress,
   onEnded,
   onPlaybackError,
@@ -159,6 +164,7 @@ export function YouTubeStagePlayer({
   const lastSeekSeqRef = useRef<number>(0);
   const lastReplaySeqRef = useRef<number>(replaySeq);
   const endedTriggeredRef = useRef<boolean>(false);
+  const skippedSponsorIdsRef = useRef<Set<string>>(new Set());
   const lastProgressEmitRef = useRef<number>(0);
   const stuckPlayTicksRef = useRef<number>(0);
   const endingResetTimerRef = useRef<number | null>(null);
@@ -176,6 +182,8 @@ export function YouTubeStagePlayer({
   const volumeRef = useRef(volume);
   const isMutedRef = useRef(isMuted);
   const isLowEndDeviceRef = useRef(isLowEndDevice);
+  const sponsorSegmentsRef = useRef<SponsorBlockSegment[]>(sponsorSegments);
+  const sponsorBlockEnabledRef = useRef<boolean>(sponsorBlockEnabled);
   const onProgressRef = useRef(onProgress);
   const onEndedRef = useRef(onEnded);
   const onPlaybackErrorRef = useRef(onPlaybackError);
@@ -187,6 +195,8 @@ export function YouTubeStagePlayer({
   volumeRef.current = volume;
   isMutedRef.current = isMuted;
   isLowEndDeviceRef.current = isLowEndDevice;
+  sponsorSegmentsRef.current = sponsorSegments;
+  sponsorBlockEnabledRef.current = sponsorBlockEnabled;
   onProgressRef.current = onProgress;
   onEndedRef.current = onEnded;
   onPlaybackErrorRef.current = onPlaybackError;
@@ -399,8 +409,33 @@ export function YouTubeStagePlayer({
             stuckPlayTicksRef.current = 0;
           }
 
-          // Intercept right before YouTube reveals its end-screen suggestion grid
-          if (st === 1 && dur > 8 && cur >= dur - 1.2) {
+          // Skip SponsorBlock outro/sponsor segments cleanly (prevents YouTube creator end-screen cards in outro)
+          if (st === 1 && dur > 8 && sponsorBlockEnabledRef.current && sponsorSegmentsRef.current.length > 0) {
+            const activeSeg = findActiveSponsorSegment(
+              sponsorSegmentsRef.current,
+              cur,
+              skippedSponsorIdsRef.current
+            );
+            if (activeSeg) {
+              skippedSponsorIdsRef.current.add(activeSeg.UUID);
+              if (activeSeg.category === 'outro' && activeSeg.segment[1] >= dur - 8) {
+                if (!endedTriggeredRef.current) {
+                  endedTriggeredRef.current = true;
+                  setIsEndingCover(true);
+                  onEndedRef.current();
+                }
+                return;
+              }
+              const targetSec = Math.min(Math.max(0, dur - 2.5), activeSeg.segment[1] + 0.1);
+              if (targetSec > cur + 0.5) {
+                playerRef.current.seekTo(targetSec, true);
+                return;
+              }
+            }
+          }
+
+          // Intercept before YouTube reveals its end-screen suggestion grid
+          if (st === 1 && dur > 8 && cur >= dur - 2.2) {
             if (!endedTriggeredRef.current) {
               endedTriggeredRef.current = true;
               setIsEndingCover(true);
@@ -472,6 +507,7 @@ export function YouTubeStagePlayer({
       lastSongIdRef.current = nextSongKey;
       lastSeekSeqRef.current = 0;
       endedTriggeredRef.current = false;
+      skippedSponsorIdsRef.current.clear();
       setIsEndingCover(false);
 
       if (endingResetTimerRef.current !== null) {
@@ -571,6 +607,7 @@ export function YouTubeStagePlayer({
     if (replaySeq !== lastReplaySeqRef.current) {
       lastReplaySeqRef.current = replaySeq;
       endedTriggeredRef.current = false;
+      skippedSponsorIdsRef.current.clear();
       setIsEndingCover(false);
       playerRef.current.seekTo(0, true);
       playerRef.current.playVideo();

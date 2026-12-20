@@ -109,3 +109,27 @@ test('SongListCache tracks freshness and evicts oldest entries at capacity', () 
   assert.ok(staleHit);
   assert.equal(staleHit.isFresh, false);
 });
+
+test('fetchJsonWithRetry forwards cache option such as no-store for live room checks', async () => {
+  const { fetchJsonWithRetry } = await import('./networkResilience.ts');
+  const origFetch = globalThis.fetch;
+  let capturedCache: RequestCache | undefined;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    capturedCache = init?.cache;
+    return new Response(JSON.stringify({ tvConnected: true }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const res = await fetchJsonWithRetry<{ tvConnected: boolean }>(
+      'http://localhost:3000/api/rooms/ABCD/status',
+      { retries: 0, timeoutMs: 2000, cache: 'no-store' }
+    );
+    assert.equal(res.tvConnected, true);
+    assert.equal(capturedCache, 'no-store');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
