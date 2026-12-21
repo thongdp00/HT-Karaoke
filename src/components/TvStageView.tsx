@@ -799,32 +799,44 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
           </motion.div>
         )}
       </AnimatePresence>
-      {/* Top Celebration Banner Overlay (compact floating pill over stage & video player) */}
+      {/* Top Celebration Banner Overlay (hugging top edge, clear of top-right QR & bottom lyrics) */}
       <div
         data-testid="tv-banner-overlay"
         aria-live="polite"
-        className="pointer-events-none fixed top-3.5 left-1/2 -translate-x-1/2 z-[10006] max-w-[min(92vw,36rem)] flex justify-center"
+        className={`pointer-events-none fixed top-2.5 sm:top-3 left-1/2 -translate-x-1/2 z-[10006] flex justify-center ${
+          hasActiveSong
+            ? 'max-w-[min(88vw,34rem)]'
+            : 'max-w-[min(calc(100vw-21rem),34rem)]'
+        }`}
       >
         <AnimatePresence mode="popLayout">
           {activeBanner && (() => {
             const themeMeta = getBannerThemeMeta(activeBanner.theme);
+            const bannerPlaying = playbackState === 'playing';
             return (
               <motion.div
                 key={activeBanner.id}
                 data-testid="tv-banner-item"
-                initial={{ opacity: 0, y: -16, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.18, ease: 'easeOut' } }}
-                exit={{ opacity: 0, y: -12, transition: { duration: 0.1 } }}
-                className={`rounded-xl border bg-gradient-to-r ${themeMeta.containerClass} px-3.5 py-2 sm:px-4 sm:py-2.5 flex items-center gap-2.5 sm:gap-3`}
+                initial={{ opacity: 0, y: -14, scale: 0.96 }}
+                animate={{
+                  opacity: bannerPlaying ? 0.9 : 0.98,
+                  y: 0,
+                  scale: 1,
+                  transition: { duration: 0.18, ease: 'easeOut' },
+                }}
+                exit={{ opacity: 0, y: -10, transition: { duration: 0.1 } }}
+                className={`rounded-xl border bg-gradient-to-r ${themeMeta.containerClass} ${
+                  isLowEndDevice ? 'shadow-md' : ''
+                } px-3.5 py-1.5 sm:px-4 sm:py-2 flex items-center gap-2.5`}
               >
-                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-black/25 border border-white/25 flex items-center justify-center text-lg sm:text-xl leading-none shrink-0">
+                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-black/25 border border-white/25 flex items-center justify-center text-base sm:text-lg leading-none shrink-0">
                   {themeMeta.emoji}
                 </div>
                 <div className="min-w-0">
-                  <div className={`text-[10px] sm:text-[11px] font-semibold uppercase tracking-wide leading-tight ${themeMeta.accentTextClass}`}>
+                  <div className={`text-[10px] font-semibold uppercase tracking-wide leading-tight truncate ${themeMeta.accentTextClass}`}>
                     {themeMeta.badge} · {activeBanner.sender}
                   </div>
-                  <div className="font-display text-sm sm:text-base lg:text-lg font-bold text-white leading-snug drop-shadow-sm">
+                  <div className="font-display text-sm sm:text-base font-bold text-white leading-snug drop-shadow-sm truncate">
                     {activeBanner.text}
                   </div>
                 </div>
@@ -834,8 +846,13 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
         </AnimatePresence>
       </div>
 
-      {/* Floating Stage Cheers Overlay (top-center pill + floating emojis/confetti over TV stage) */}
-      <StageCheerBurst cheers={cheers} liteMode={isLowEndDevice} />
+      {/* Floating Stage Cheers Overlay (upper 65% safe-zone, softer while playing) */}
+      <StageCheerBurst
+        cheers={cheers}
+        liteMode={isLowEndDevice}
+        isPlaying={playbackState === 'playing'}
+        hasBanner={Boolean(activeBanner)}
+      />
     </div>
   );
 }
