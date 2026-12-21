@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpToLine,
+  Drum,
   FastForward,
   Flame,
   Heart,
@@ -26,6 +27,7 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  Wind,
   X,
 } from 'lucide-react';
 import { useRoomSocket } from '../hooks/useRoomSocket';
@@ -1195,7 +1197,7 @@ export function MobileRemoteView({
                 <p className="text-xs text-slate-400 leading-relaxed">
                   Chạm để phát âm thanh &amp; hiệu ứng cổ vũ trực tiếp lên màn hình TV.
                 </p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-1">
                   {(
                     [
                       { kind: 'applause', label: 'Vỗ tay', Icon: Sparkles, color: 'text-amber-400' },
@@ -1206,16 +1208,21 @@ export function MobileRemoteView({
                       { kind: 'dj_horn', label: 'Còi DJ', Icon: Radio, color: 'text-sky-400' },
                       { kind: 'heart', label: 'Thả tim', Icon: Heart, color: 'text-pink-400' },
                       { kind: 'encore', label: 'Hát thêm', Icon: Music2, color: 'text-amber-400' },
+                      { kind: 'whistle', label: 'Huýt sáo', Icon: Wind, color: 'text-cyan-300' },
+                      { kind: 'drumroll', label: 'Trống dồn', Icon: Drum, color: 'text-orange-400' },
+                      { kind: 'kiss', label: 'Hôn gió', emojiIcon: '😘', color: 'text-rose-300' },
                     ] satisfies Array<{
                       kind: CheerEvent['kind'];
                       label: string;
-                      Icon: typeof Sparkles;
+                      Icon?: typeof Sparkles;
+                      emojiIcon?: string;
                       color: string;
                     }>
-                  ).map(({ kind, label, Icon, color }) => (
+                  ).map(({ kind, label, Icon, emojiIcon, color }) => (
                     <button
                       key={kind}
                       type="button"
+                      data-testid={`remote-cheer-${kind}`}
                       onClick={() => {
                         sendMessage({
                           type: 'stage:cheer',
@@ -1232,7 +1239,13 @@ export function MobileRemoteView({
                       }}
                       className="min-h-[54px] px-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-medium flex flex-col items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
                     >
-                      <Icon className={`w-4 h-4 ${color}`} />
+                      {emojiIcon ? (
+                        <span className="text-base leading-none" aria-hidden="true">
+                          {emojiIcon}
+                        </span>
+                      ) : (
+                        Icon && <Icon className={`w-4 h-4 ${color}`} />
+                      )}
                       <span>{label}</span>
                     </button>
                   ))}
@@ -1251,30 +1264,32 @@ export function MobileRemoteView({
               </div>
             </div>
 
-            {/* Celebration Banners to TV */}
-            <div className="md:col-span-2 bg-[#131620] border border-white/[0.08] rounded-2xl p-5 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
-                    <PartyPopper className="w-5 h-5 text-amber-400 shrink-0" />
-                    <span>Banner chúc mừng lên TV</span>
-                  </h2>
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    Chọn mẫu có sẵn hoặc tự viết lời chúc để hiển thị nổi bật trên màn hình TV.
-                  </p>
-                </div>
+            {/* Celebration Banners to TV (compact) */}
+            <div
+              data-testid="remote-banner-card"
+              className="md:col-span-2 bg-[#131620] border border-white/[0.08] rounded-2xl p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
+                  <PartyPopper className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>Banner chúc mừng lên TV</span>
+                </h2>
+                <span className="text-[11px] text-slate-400 hidden sm:inline">
+                  Chọn mẫu hoặc tự viết
+                </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-1.5">
                 {BANNER_PRESETS.map((preset) => (
                   <button
                     key={preset.id}
                     type="button"
+                    data-testid={`remote-banner-preset-${preset.id}`}
                     onClick={() => sendStageBanner(preset.theme, preset.text)}
-                    className="min-h-[48px] px-3.5 py-2.5 rounded-xl border border-amber-500/25 bg-gradient-to-r from-amber-500/10 to-rose-500/10 hover:from-amber-500/20 hover:to-rose-500/20 text-left flex items-center gap-3 cursor-pointer active:scale-[0.98] transition-all"
+                    className="w-full sm:w-auto px-2.5 py-1.5 rounded-lg border border-amber-500/25 bg-gradient-to-r from-amber-500/10 to-rose-500/10 hover:from-amber-500/20 hover:to-rose-500/20 text-left inline-flex items-center gap-2 cursor-pointer active:scale-[0.98] transition-all"
                   >
-                    <span className="text-xl leading-none shrink-0">{preset.emoji}</span>
-                    <span className="text-xs sm:text-sm font-medium text-white leading-snug">
+                    <span className="text-sm leading-none shrink-0">{preset.emoji}</span>
+                    <span className="text-xs font-medium text-white leading-tight truncate sm:whitespace-normal">
                       {preset.text}
                     </span>
                   </button>
@@ -1288,23 +1303,24 @@ export function MobileRemoteView({
                     setCustomBannerText('');
                   }
                 }}
-                className="flex gap-2 pt-1"
+                className="flex gap-2"
               >
                 <input
                   type="text"
                   value={customBannerText}
                   onChange={(e) => setCustomBannerText(e.target.value)}
                   maxLength={120}
-                  placeholder="Nhập lời chúc hoặc thông báo tùy ý gửi lên TV..."
+                  placeholder="Nhập lời chúc gửi lên TV..."
                   aria-label="Nội dung banner tùy chọn"
-                  className="flex-1 h-11 px-3.5 rounded-xl bg-[#090A0F] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 outline-none"
+                  className="flex-1 h-10 px-3 rounded-xl bg-[#090A0F] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 outline-none"
                 />
                 <button
                   type="submit"
-                  className="h-11 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 active:scale-95 transition-transform"
+                  data-testid="remote-banner-submit"
+                  className="h-10 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 active:scale-95 transition-transform"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>Gửi banner</span>
+                  <span>Gửi</span>
                 </button>
               </form>
             </div>

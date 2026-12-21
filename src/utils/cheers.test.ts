@@ -15,14 +15,26 @@ import {
 import type { CheerEvent } from '../types/karaoke.ts';
 
 test('VALID_CHEER_KINDS covers all remote cheer effects with emoji and Vietnamese labels', () => {
-  for (const kind of ['applause', 'cheer', 'laugh', 'awesome', 'fire', 'dj_horn', 'heart', 'encore'] as const) {
+  for (const kind of [
+    'applause',
+    'cheer',
+    'laugh',
+    'awesome',
+    'fire',
+    'dj_horn',
+    'heart',
+    'encore',
+    'whistle',
+    'drumroll',
+    'kiss',
+  ] as const) {
     assert.equal(isValidCheerKind(kind), true);
     const meta = getCheerMeta(kind);
     assert.ok(meta.emoji.length > 0);
     assert.ok(meta.label.length > 0);
     assert.ok(meta.particleEmojis.length > 0);
   }
-  assert.equal(VALID_CHEER_KINDS.length, 8);
+  assert.equal(VALID_CHEER_KINDS.length, 11);
   assert.equal(isValidCheerKind('unknown_kind'), false);
 });
 

@@ -23,7 +23,18 @@ export interface ConnectedRemote {
 
 export interface CheerEvent {
   id: string;
-  kind: 'applause' | 'cheer' | 'laugh' | 'awesome' | 'fire' | 'dj_horn' | 'heart' | 'encore';
+  kind:
+    | 'applause'
+    | 'cheer'
+    | 'laugh'
+    | 'awesome'
+    | 'fire'
+    | 'dj_horn'
+    | 'heart'
+    | 'encore'
+    | 'whistle'
+    | 'drumroll'
+    | 'kiss';
   sender: string;
   timestamp: number;
 }

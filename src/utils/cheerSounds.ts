@@ -77,6 +77,152 @@ function playApplauseBurst(ctx: AudioContext) {
   src.start();
 }
 
+function playWhistleSound(ctx: AudioContext) {
+  // Classic two-part playful wolf whistle / stadium cheer whistle with vibrato
+  const now = ctx.currentTime;
+  const makeGlide = (startOffset: number, dur: number, fStart: number, fPeak: number, fEnd?: number) => {
+    const t0 = now + startOffset;
+    const osc = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const gain = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(fStart, t0);
+    if (fEnd !== undefined) {
+      osc.frequency.exponentialRampToValueAtTime(fPeak, t0 + dur * 0.45);
+      osc.frequency.exponentialRampToValueAtTime(fEnd, t0 + dur);
+    } else {
+      osc.frequency.exponentialRampToValueAtTime(fPeak, t0 + dur);
+    }
+
+    lfo.frequency.setValueAtTime(22, t0);
+    lfoGain.gain.setValueAtTime(28, t0);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    gain.gain.setValueAtTime(0.001, t0);
+    gain.gain.linearRampToValueAtTime(0.18, t0 + 0.03);
+    gain.gain.setValueAtTime(0.16, t0 + Math.max(0.05, dur - 0.06));
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t0);
+    lfo.start(t0);
+    osc.stop(t0 + dur + 0.02);
+    lfo.stop(t0 + dur + 0.02);
+  };
+
+  makeGlide(0, 0.28, 1080, 2180);
+  makeGlide(0.36, 0.56, 1750, 2650, 1480);
+}
+
+function playDrumrollSound(ctx: AudioContext) {
+  // Accelerating snare roll crescendo followed by a bright cymbal crash
+  const sampleRate = ctx.sampleRate;
+  const totalRoll = 1.45;
+  const hitTimes: number[] = [];
+  let cursor = 0;
+  while (cursor < totalRoll) {
+    hitTimes.push(cursor);
+    const progress = cursor / totalRoll;
+    const step = 0.095 - progress * 0.055; // Accelerates from ~10.5 hits/s to ~25 hits/s
+    cursor += Math.max(0.038, step);
+  }
+
+  const noiseDur = 0.06;
+  const noiseBuf = ctx.createBuffer(1, Math.floor(sampleRate * noiseDur), sampleRate);
+  const nd = noiseBuf.getChannelData(0);
+  for (let i = 0; i < nd.length; i++) {
+    nd[i] = (Math.random() * 2 - 1) * Math.exp(-i / (sampleRate * 0.018));
+  }
+
+  hitTimes.forEach((offset, idx) => {
+    const t0 = ctx.currentTime + offset;
+    const intensity = 0.08 + (idx / hitTimes.length) * 0.26;
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1900, t0);
+    filter.Q.setValueAtTime(1.1, t0);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(intensity, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + noiseDur);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(ctx.destination);
+    src.start(t0);
+
+    if (idx % 2 === 0) {
+      playTone(ctx, 185, offset, 0.055, 'triangle', intensity * 0.55, 115);
+    }
+  });
+
+  // Final cymbal crash + punchy kick accent
+  const crashDur = 0.85;
+  const crashBuf = ctx.createBuffer(1, Math.floor(sampleRate * crashDur), sampleRate);
+  const cd = crashBuf.getChannelData(0);
+  for (let i = 0; i < cd.length; i++) {
+    cd[i] = (Math.random() * 2 - 1) * Math.exp(-i / (sampleRate * 0.28));
+  }
+  const crashSrc = ctx.createBufferSource();
+  crashSrc.buffer = crashBuf;
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 3400;
+  const cg = ctx.createGain();
+  const tCrash = ctx.currentTime + totalRoll;
+  cg.gain.setValueAtTime(0.28, tCrash);
+  cg.gain.exponentialRampToValueAtTime(0.001, tCrash + crashDur);
+  crashSrc.connect(hp);
+  hp.connect(cg);
+  cg.connect(ctx.destination);
+  crashSrc.start(tCrash);
+
+  playTone(ctx, 150, totalRoll, 0.26, 'sine', 0.24, 52);
+}
+
+function playKissSound(ctx: AudioContext) {
+  // Playful "mwah!" pop + soft air puff + sweet chime
+  const sampleRate = ctx.sampleRate;
+  const now = ctx.currentTime;
+
+  // Lip smack upward pop
+  playTone(ctx, 320, 0, 0.11, 'sine', 0.22, 1150);
+  playTone(ctx, 560, 0.04, 0.14, 'triangle', 0.14, 1520);
+
+  // Short airy puff
+  const puffDur = 0.16;
+  const puffBuf = ctx.createBuffer(1, Math.floor(sampleRate * puffDur), sampleRate);
+  const pd = puffBuf.getChannelData(0);
+  for (let i = 0; i < pd.length; i++) {
+    const t = i / sampleRate;
+    pd[i] = (Math.random() * 2 - 1) * Math.sin((t / puffDur) * Math.PI);
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = puffBuf;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(2400, now + 0.06);
+  bp.Q.value = 1.6;
+  const pg = ctx.createGain();
+  pg.gain.setValueAtTime(0.18, now + 0.06);
+  pg.gain.exponentialRampToValueAtTime(0.001, now + 0.06 + puffDur);
+  src.connect(bp);
+  bp.connect(pg);
+  pg.connect(ctx.destination);
+  src.start(now + 0.06);
+
+  // Gentle sparkling chime tail
+  playTone(ctx, 880, 0.16, 0.26, 'sine', 0.09);
+  playTone(ctx, 1318.5, 0.22, 0.34, 'sine', 0.08);
+}
+
 export function unlockCheerAudio() {
   const ctx = getAudioCtx();
   if (ctx && ctx.state === 'suspended') {
@@ -138,6 +284,15 @@ function dispatchCheerSound(ctx: AudioContext, kind: CheerEvent['kind']) {
       });
       break;
     }
+    case 'whistle':
+      playWhistleSound(ctx);
+      break;
+    case 'drumroll':
+      playDrumrollSound(ctx);
+      break;
+    case 'kiss':
+      playKissSound(ctx);
+      break;
   }
 }
 

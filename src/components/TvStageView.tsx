@@ -6,7 +6,6 @@ import {
   ListMusic,
   Maximize2,
   Minimize2,
-  Monitor,
   Pause,
   Play,
   Rewind,
@@ -14,7 +13,6 @@ import {
   SkipForward,
   Smartphone,
   Trash2,
-  Tv,
   Volume2,
   VolumeX,
   X,
@@ -428,78 +426,30 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
             />
           </div>
         ) : (
-          /* Idle TV Stage Screen: QR Only */
-          <div className="relative flex-1 flex items-center justify-center overflow-hidden p-6">
+          /* Idle TV Stage Screen: Compact QR & Room Code anchored top-right */
+          <div className="relative flex-1 overflow-hidden">
             <img
               src="/src/assets/images/karaoke_lounge_stage_1796891427521.jpg"
               alt="Không gian sân khấu HT Karaoke"
               className="absolute inset-0 w-full h-full object-cover"
               referrerPolicy="no-referrer"
             />
-            <div className="absolute inset-0 bg-[#090A0F]/78" />
+            <div className="absolute inset-0 bg-[#090A0F]/65" />
 
-            <div className="relative z-10 w-full max-w-sm bg-[#131620]/95 border border-white/12 rounded-2xl p-7 text-center space-y-5 shadow-2xl">
-              <div className="flex items-center justify-center gap-2.5">
-                <img
-                  src={LOGO_URL}
-                  alt="HT Karaoke"
-                  className="w-9 h-9 rounded-lg object-cover border border-white/15"
-                />
-                <span className="font-display text-base font-semibold text-white">
-                  Quét mã QR để chọn bài
-                </span>
+            <div
+              data-testid="tv-idle-qr-card"
+              className="absolute top-4 right-4 z-10 bg-[#131620]/70 backdrop-blur-md border border-white/10 rounded-xl p-2.5 text-center space-y-1.5 shadow-lg"
+            >
+              <div className="inline-flex p-1.5 bg-white rounded-lg">
+                <QRCodeSVG value={remoteUrl} size={112} level="M" />
               </div>
-              <div className="inline-flex p-4 bg-white rounded-xl">
-                <QRCodeSVG value={remoteUrl} size={196} level="M" />
-              </div>
-              <div>
-                <div className="text-xs text-slate-400">Mã phòng</div>
-                <div
-                  data-testid="tv-idle-room-code"
-                  className="font-mono-num text-4xl font-bold tracking-widest text-amber-400 mt-1"
-                >
-                  {roomCode}
-                </div>
-              </div>
-              <div className="text-xs text-slate-400 border-t border-white/10 pt-3 space-y-2.5">
-                <div className="flex items-center justify-center gap-2">
-                  <span>{connected ? 'Sẵn sàng kết nối' : 'Đang kết nối...'}</span>
-                  <span aria-hidden="true">·</span>
-                  <span data-testid="tv-remote-count" className="font-mono-num text-amber-300">
-                    {remoteCount} điện thoại
-                  </span>
-                </div>
-
-                {remotes.length > 0 && (
-                  <div
-                    data-testid="tv-connected-devices"
-                    className="flex flex-wrap items-center justify-center gap-1.5 pt-1"
-                  >
-                    {remotes.map((remote) => {
-                      const isTv = remote.deviceType?.toLowerCase().includes('tv');
-                      const isPc = remote.deviceType?.toLowerCase().includes('pc');
-                      const IconComp = isTv ? Tv : isPc ? Monitor : Smartphone;
-                      return (
-                        <div
-                          key={remote.deviceId || remote.id}
-                          data-testid="tv-connected-device-item"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#090A0F]/85 border border-white/12 text-[11px] text-slate-200 max-w-full"
-                        >
-                          <IconComp className="w-3 h-3 text-emerald-400 shrink-0" />
-                          <span className="font-medium text-white truncate max-w-[110px]">
-                            {remote.name}
-                          </span>
-                          <span className="text-slate-400 truncate max-w-[120px]">
-                            ({remote.deviceType || 'Điện thoại'})
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+              <div
+                data-testid="tv-idle-room-code"
+                className="font-mono-num text-lg font-bold tracking-[0.18em] text-amber-400 leading-none"
+              >
+                {roomCode}
               </div>
             </div>
-
           </div>
         )}
 
@@ -849,11 +799,11 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
           </motion.div>
         )}
       </AnimatePresence>
-      {/* Top Celebration Banner Overlay (visible over both idle stage and active Video Player) */}
+      {/* Top Celebration Banner Overlay (compact floating pill over stage & video player) */}
       <div
         data-testid="tv-banner-overlay"
         aria-live="polite"
-        className="pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 z-[10006] w-[calc(100vw-2rem)] max-w-3xl flex justify-center"
+        className="pointer-events-none fixed top-3.5 left-1/2 -translate-x-1/2 z-[10006] max-w-[min(92vw,36rem)] flex justify-center"
       >
         <AnimatePresence mode="popLayout">
           {activeBanner && (() => {
@@ -862,19 +812,19 @@ export function TvStageView({ roomCode }: TvStageViewProps) {
               <motion.div
                 key={activeBanner.id}
                 data-testid="tv-banner-item"
-                initial={{ opacity: 0, y: -20, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.2, ease: 'easeOut' } }}
-                exit={{ opacity: 0, y: -16, transition: { duration: 0.1 } }}
-                className={`w-full rounded-2xl border bg-gradient-to-r ${themeMeta.containerClass} px-5 py-3.5 sm:px-7 sm:py-4 flex items-center gap-4`}
+                initial={{ opacity: 0, y: -16, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.18, ease: 'easeOut' } }}
+                exit={{ opacity: 0, y: -12, transition: { duration: 0.1 } }}
+                className={`rounded-xl border bg-gradient-to-r ${themeMeta.containerClass} px-3.5 py-2 sm:px-4 sm:py-2.5 flex items-center gap-2.5 sm:gap-3`}
               >
-                <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-black/25 border border-white/25 flex items-center justify-center text-3xl sm:text-4xl leading-none shrink-0 shadow-inner">
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-black/25 border border-white/25 flex items-center justify-center text-lg sm:text-xl leading-none shrink-0">
                   {themeMeta.emoji}
                 </div>
-                <div className="min-w-0 flex-1">
-                  <div className={`text-[11px] sm:text-xs font-semibold uppercase tracking-wider ${themeMeta.accentTextClass}`}>
-                    {themeMeta.badge} · Từ {activeBanner.sender}
+                <div className="min-w-0">
+                  <div className={`text-[10px] sm:text-[11px] font-semibold uppercase tracking-wide leading-tight ${themeMeta.accentTextClass}`}>
+                    {themeMeta.badge} · {activeBanner.sender}
                   </div>
-                  <div className="font-display text-lg sm:text-2xl lg:text-3xl font-bold text-white leading-snug drop-shadow-sm">
+                  <div className="font-display text-sm sm:text-base lg:text-lg font-bold text-white leading-snug drop-shadow-sm">
                     {activeBanner.text}
                   </div>
                 </div>

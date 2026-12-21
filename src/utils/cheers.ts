@@ -96,6 +96,24 @@ export const CHEER_DISPLAY: Record<CheerEvent['kind'], CheerMeta> = {
     particleEmojis: ['🎤', '🎤', '🎵', '🎤', '🎤', '🌟'],
     confetti: true,
   },
+  whistle: {
+    emoji: '😗',
+    label: 'Huýt Sáo Cổ Vũ!',
+    particleEmojis: ['🎶', '😗', '🎵', '✨', '💨', '🎶'],
+    confetti: true,
+  },
+  drumroll: {
+    emoji: '🥁',
+    label: 'Trống Dồn Hồi Hộp!',
+    particleEmojis: ['🥁', '🥁', '💥', '⚡', '🥁', '🎉'],
+    confetti: true,
+  },
+  kiss: {
+    emoji: '😘',
+    label: 'Gửi Nụ Hôn Gió!',
+    particleEmojis: ['😘', '💋', '💕', '💋', '💖', '😘'],
+    confetti: false,
+  },
 };
 
 const CONFETTI_COLORS = [
@@ -208,35 +226,35 @@ const BANNER_THEME_META: Record<BannerTheme, BannerThemeMeta> = {
     emoji: '🎂',
     badge: 'Sinh nhật vui vẻ',
     containerClass:
-      'from-amber-600 via-rose-600 to-fuchsia-700 border-amber-300/80 shadow-[0_14px_42px_rgba(0,0,0,0.65)]',
+      'from-amber-600 via-rose-600 to-fuchsia-700 border-amber-300/80 shadow-[0_8px_24px_rgba(0,0,0,0.5)]',
     accentTextClass: 'text-amber-100',
   },
   new_year: {
     emoji: '🧧',
     badge: 'Chúc mừng năm mới',
     containerClass:
-      'from-red-700 via-rose-600 to-amber-600 border-yellow-300/85 shadow-[0_14px_42px_rgba(0,0,0,0.65)]',
+      'from-red-700 via-rose-600 to-amber-600 border-yellow-300/85 shadow-[0_8px_24px_rgba(0,0,0,0.5)]',
     accentTextClass: 'text-yellow-200',
   },
   celebration: {
     emoji: '🥂',
     badge: 'Lời chúc sân khấu',
     containerClass:
-      'from-amber-600 via-orange-600 to-amber-500 border-amber-200/80 shadow-[0_14px_42px_rgba(0,0,0,0.65)]',
+      'from-amber-600 via-orange-600 to-amber-500 border-amber-200/80 shadow-[0_8px_24px_rgba(0,0,0,0.5)]',
     accentTextClass: 'text-amber-100',
   },
   love: {
     emoji: '💐',
     badge: 'Kỷ niệm ngọt ngào',
     containerClass:
-      'from-pink-600 via-rose-600 to-purple-700 border-pink-200/80 shadow-[0_14px_42px_rgba(0,0,0,0.65)]',
+      'from-pink-600 via-rose-600 to-purple-700 border-pink-200/80 shadow-[0_8px_24px_rgba(0,0,0,0.5)]',
     accentTextClass: 'text-pink-100',
   },
   custom: {
     emoji: '✨',
     badge: 'Thông điệp TV',
     containerClass:
-      'from-indigo-600 via-violet-600 to-amber-600 border-amber-300/80 shadow-[0_14px_42px_rgba(0,0,0,0.65)]',
+      'from-indigo-600 via-violet-600 to-amber-600 border-amber-300/80 shadow-[0_8px_24px_rgba(0,0,0,0.5)]',
     accentTextClass: 'text-amber-100',
   },
 };
